@@ -201,12 +201,13 @@ export class AcpSessionManager {
   private ensureClient(): AcpClient {
     if (this.client) return this.client;
     const binary = resolveAntigravityBinary(this.linkConfig);
-    if (!binary.executablePath || !binary.harnessPath) {
+    if (!binary.executablePath) {
       throw new AcpError(`No Antigravity server available. ${binary.detail}`);
     }
     const client = AcpClient.launch({
       executablePath: binary.executablePath,
-      harnessPath: binary.harnessPath,
+      ...(binary.harnessPath ? { harnessPath: binary.harnessPath } : {}),
+      ...(binary.args ? { args: binary.args } : {}),
       cwd: this.cwd,
     });
     client.onNotification("session/update", (params) => this.onSessionUpdate(params));

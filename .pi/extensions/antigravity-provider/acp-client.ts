@@ -11,7 +11,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 export interface AcpSpawnOptions {
   executablePath: string;
-  harnessPath: string;
+  harnessPath?: string;
+  args?: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
 }
@@ -69,14 +70,14 @@ export class AcpClient {
   }
 
   static launch(options: AcpSpawnOptions): AcpClient {
-    const args = process.platform === "linux" ? ["--uid="] : [];
+    const args = options.args ?? (process.platform === "linux" ? ["--uid="] : []);
     const child = spawn(options.executablePath, args, {
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
       cwd: options.cwd ?? process.cwd(),
       env: {
         ...(options.env ?? process.env),
-        ANTIGRAVITY_HARNESS_PATH: options.harnessPath,
+        ...(options.harnessPath ? { ANTIGRAVITY_HARNESS_PATH: options.harnessPath } : {}),
       },
     });
     return new AcpClient(child);
