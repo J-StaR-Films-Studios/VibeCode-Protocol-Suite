@@ -25,9 +25,8 @@ async function hashFile(filePath) {
  * reading outside the intended tree or looping through symlink cycles.
  */
 export async function hashPath(targetPath) {
-  if (!await fs.pathExists(targetPath)) return null;
-
-  const rootStat = await fs.lstat(targetPath);
+  const rootStat = await fs.lstat(targetPath).catch(() => null);
+  if (!rootStat) return null;
   if (rootStat.isSymbolicLink()) return sha256(`symlink:${await fs.readlink(targetPath).catch(() => '')}`);
   if (rootStat.isFile()) return hashFile(targetPath);
   if (!rootStat.isDirectory()) return sha256(`other:${rootStat.mode}:${rootStat.size}`);

@@ -2,9 +2,9 @@ import fs from 'fs-extra';
 import path from 'path';
 import pc from 'picocolors';
 import { PATHS } from './utils.js';
-import { CORE_SKILLS, SKILL_CATEGORIES } from '../.pi/extensions/takomi-context-manager/skill-categories.js';
+import { CORE_SKILLS, SKILL_CATEGORIES, getSkillCategory } from '../.pi/extensions/takomi-context-manager/skill-categories.js';
 
-export { CORE_SKILLS, SKILL_CATEGORIES, getSkillCategory } from '../.pi/extensions/takomi-context-manager/skill-categories.js';
+export { CORE_SKILLS, SKILL_CATEGORIES, getSkillCategory };
 
 const colorFns = {
   cyan: pc.cyan,
@@ -30,18 +30,67 @@ export async function listBundledSkillNames() {
   return skills.sort();
 }
 
-export async function readSkillDescription(skillName) {
+export async function readSkillDescription(skillName, rootDir = PATHS.skills) {
   try {
-    const skillPath = path.join(PATHS.skills, skillName, 'SKILL.md');
+    const skillPath = path.join(rootDir, skillName, 'SKILL.md');
     const content = await fs.readFile(skillPath, 'utf8');
-    const match = content.match(/^---\s*\n([\s\S]*?)\n---/);
+    const match = content.match(/^---\s*\r?\n([\s\S]*?)\r?\n---/);
     const frontmatter = match?.[1] || '';
-    const descriptionMatch = frontmatter.match(/^description:\s*(.+)$/m);
-    if (!descriptionMatch) return '';
-    return descriptionMatch[1].trim().replace(/^['"]|['"]$/g, '');
+    const lines = frontmatter.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = lines[i].match(/^description:\s*(.*)$/);
+      if (!m) continue;
+      const inline = m[1].trim();
+      if (inline && !/^[>|][-+]?$/.test(inline)) {
+        return inline.replace(/^['"]|['"]$/g, '');
+      }
+      const blockLines = [];
+      for (let j = i + 1; j < lines.length; j += 1) {
+        if (/^\s+/.test(lines[j])) {
+          blockLines.push(lines[j].trim());
+        } else if (lines[j].trim() === '') {
+          if (blockLines.length) blockLines.push('');
+        } else {
+          break;
+        }
+      }
+      return blockLines.filter(Boolean).join(' ').trim();
+    }
+    return '';
   } catch {
     return '';
   }
+}
+
+export async function listSubSkills(skillName, rootDir = PATHS.skills) {
+  const skillDir = path.join(rootDir, skillName);
+  try {
+    const entries = await fs.readdir(skillDir, { withFileTypes: true });
+    const subSkills = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      if (await fs.pathExists(path.join(skillDir, entry.name, 'SKILL.md'))) {
+        subSkills.push(entry.name);
+      }
+    }
+    return subSkills.sort();
+  } catch {
+    return [];
+  }
+}
+
+export async function getSkillMetadata(skillName, rootDir = PATHS.skills) {
+  const [description, subSkills] = await Promise.all([
+    readSkillDescription(skillName, rootDir),
+    listSubSkills(skillName, rootDir),
+  ]);
+  return {
+    name: skillName,
+    category: getSkillCategory(skillName) || 'uncategorized',
+    isCore: CORE_SKILLS.includes(skillName),
+    description,
+    subSkills,
+  };
 }
 
 export async function getSkillChoices(skillNames, selected = []) {

@@ -4,399 +4,450 @@ import os from 'os';
 import pc from 'picocolors';
 import { hashPath, normalizeOwnedMap, materializeOwnedTree } from './owned-tree.js';
 
-// ─── Cross-Platform Home Directory ───────────────────────────────────────────
-const HOME = os.homedir();
-const IS_WINDOWS = process.platform === 'win32';
-
-/**
- * Resolve %APPDATA% on Windows, fallback for Mac/Linux
- */
-function getAppData() {
-  if (IS_WINDOWS) {
-    return process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
-  }
-  // Mac: ~/Library/Application Support, Linux: ~/.config
-  return process.env.XDG_CONFIG_HOME || path.join(HOME, '.config');
+function getHome() {
+  return process.env.TAKOMI_TEST_HOME || os.homedir();
 }
 
-// ─── Harness Registry ────────────────────────────────────────────────────────
-
-/**
- * Each harness adapter defines:
- * - name:     Human-readable name
- * - detect:   Function returning true if the harness is installed
- * - rootPath: Root config directory of the harness
- * - targets:  Where to copy skills, workflows, and yamls
- *   - skills:    Path to global skills directory (or null if unsupported)
- *   - workflows: Path to global workflows directory (or null if unsupported)
- *   - yamls:     Array of paths for custom_modes.yaml (or null)
- */
-export const HARNESS_MAP = {
-  antigravity: {
-    name: 'Antigravity',
-    rootPath: path.join(HOME, '.gemini', 'config'),
-    detect() {
-      return fs.existsSync(this.rootPath);
+function buildHarnessDefinitions(home = getHome()) {
+  return {
+    pi: {
+      id: 'pi',
+      name: 'Pi / Shared',
+      aliases: ['shared', 'agents', 'agent-skills', 'opencode'],
+      rootPath: path.join(home, '.agents'),
+      detectPaths: [path.join(home, '.pi'), path.join(home, '.agents')],
+      note: 'Shared Agent Skills standard (~/.agents/skills), read by Pi, OpenCode, and cross-agent tools.',
+      targets: {
+        skills: process.env.TAKOMI_SKILLS_ROOT || path.join(home, '.agents', 'skills'),
+      },
     },
-    targets: {
-      skills: path.join(HOME, '.gemini', 'config', 'skills'),
-      workflows: path.join(HOME, '.gemini', 'config', 'global_workflows'),
-      yamls: null,
+    claude_code: {
+      id: 'claude_code',
+      name: 'Claude Code',
+      aliases: ['claude', 'claudecode', 'claude-code'],
+      rootPath: path.join(home, '.claude'),
+      detectPaths: [path.join(home, '.claude')],
+      targets: {
+        skills: path.join(home, '.claude', 'skills'),
+      },
     },
-  },
-
-  claude_code: {
-    name: 'Claude Code',
-    rootPath: path.join(HOME, '.claude'),
-    detect() {
-      return fs.existsSync(this.rootPath);
+    codex: {
+      id: 'codex',
+      name: 'Codex',
+      aliases: ['openai-codex'],
+      rootPath: path.join(home, '.codex'),
+      detectPaths: [path.join(home, '.codex'), '/etc/codex'],
+      targets: {
+        skills: path.join(home, '.codex', 'skills'),
+      },
     },
-    targets: {
-      skills: path.join(HOME, '.claude', 'skills'),
-      workflows: null,
-      yamls: null,
+    cursor: {
+      id: 'cursor',
+      name: 'Cursor',
+      aliases: [],
+      rootPath: path.join(home, '.cursor'),
+      detectPaths: [path.join(home, '.cursor')],
+      targets: {
+        skills: path.join(home, '.cursor', 'skills'),
+      },
     },
-  },
-
-  kilocode: {
-    name: 'KiloCode',
-    rootPath: path.join(HOME, '.kilocode'),
-    detect() {
-      return fs.existsSync(this.rootPath);
+    antigravity: {
+      id: 'antigravity',
+      name: 'Antigravity',
+      aliases: ['agy', 'gemini'],
+      rootPath: path.join(home, '.gemini', 'config'),
+      detectPaths: [path.join(home, '.gemini', 'config'), path.join(home, '.gemini', 'antigravity')],
+      targets: {
+        skills: path.join(home, '.gemini', 'config', 'skills'),
+      },
     },
-    targets: {
-      skills: path.join(HOME, '.kilocode', 'skills'),
-      workflows: path.join(HOME, '.kilocode', 'workflows'),
-      yamls: [
-        path.join(HOME, '.kilocode', 'cli', 'global', 'settings', 'custom_modes.yaml'),
-        path.join(getAppData(), 'Antigravity', 'User', 'globalStorage', 'kilocode.kilo-code', 'settings', 'custom_modes.yaml'),
-      ],
+    kilocode: {
+      id: 'kilocode',
+      name: 'Kilo Code',
+      aliases: ['kilo', 'kilo-code'],
+      rootPath: path.join(home, '.kilocode'),
+      detectPaths: [path.join(home, '.kilocode'), path.join(home, '.config', 'kilo')],
+      targets: {
+        skills: path.join(home, '.kilocode', 'skills'),
+      },
     },
-  },
-
-  windsurf: {
-    name: 'Windsurf',
-    rootPath: path.join(HOME, '.codeium', 'windsurf'),
-    detect() {
-      return fs.existsSync(this.rootPath);
+    windsurf: {
+      id: 'windsurf',
+      name: 'Windsurf',
+      aliases: ['codeium'],
+      rootPath: path.join(home, '.codeium', 'windsurf'),
+      detectPaths: [path.join(home, '.codeium', 'windsurf')],
+      targets: {
+        skills: path.join(home, '.codeium', 'windsurf', 'skills'),
+      },
     },
-    targets: {
-      skills: path.join(HOME, '.codeium', 'windsurf', 'skills'),
-      workflows: path.join(HOME, '.codeium', 'windsurf', 'global_workflows'),
-      yamls: null,
-    },
-  },
-
-  codex: {
-    name: 'Codex',
-    rootPath: path.join(HOME, '.codex'),
-    detect() {
-      return fs.existsSync(this.rootPath) || fs.existsSync('/etc/codex');
-    },
-    targets: {
-      skills: path.join(HOME, '.codex', 'skills'),
-      workflows: null,
-      yamls: null,
-    },
-  },
-
-  pi: {
-    name: 'Pi / shared Agent Skills',
-    rootPath: path.join(HOME, '.pi'),
-    detect() {
-      return fs.existsSync(this.rootPath) || fs.existsSync(path.join(HOME, '.agents'));
-    },
-    targets: {
-      skills: path.join(HOME, '.agents', 'skills'),
-      workflows: null,
-      yamls: null,
-    },
-  },
-
-  cursor: {
-    name: 'Cursor',
-    rootPath: path.join(HOME, '.cursor'),
-    detect() {
-      return fs.existsSync(this.rootPath);
-    },
-    targets: {
-      skills: path.join(HOME, '.cursor', 'skills'),
-      workflows: null, // Cursor uses rules, not workflows
-      yamls: null,
-    },
-  },
-
-
-};
-
-// ─── Detection ───────────────────────────────────────────────────────────────
-
-/**
- * Scans the filesystem and returns an array of detected harness objects.
- * Each object includes { id, name, rootPath, targets }.
- * @returns {Array<{id: string, name: string, rootPath: string, targets: object}>}
- */
-export function detectHarnesses() {
-  const detected = [];
-
-  for (const [id, harness] of Object.entries(HARNESS_MAP)) {
-    if (harness.detect()) {
-      detected.push({
-        id,
-        name: harness.name,
-        rootPath: harness.rootPath,
-        targets: harness.targets,
-      });
-    }
-  }
-
-  return detected;
+  };
 }
 
-/**
- * Pretty-prints harness detection results.
- * @param {Array} detected - Array from detectHarnesses()
- */
-export function printHarnessStatus(detected) {
-  const detectedIds = new Set(detected.map(h => h.id));
+export function getHarnessMap(home = getHome()) {
+  const defs = buildHarnessDefinitions(home);
+  const map = {};
+  for (const [id, def] of Object.entries(defs)) {
+    map[id] = {
+      ...def,
+      detect() {
+        return def.detectPaths.some((candidate) => fs.existsSync(candidate));
+      },
+    };
+  }
+  return map;
+}
 
-  console.log(pc.cyan('\n📡 Detecting AI harnesses...\n'));
+export const HARNESS_MAP = getHarnessMap();
 
-  for (const [id, harness] of Object.entries(HARNESS_MAP)) {
-    if (detectedIds.has(id)) {
-      console.log(pc.green(`  ✔ ${harness.name.padEnd(16)} ${pc.dim(harness.rootPath)}`));
+export function listAllHarnesses(home = getHome()) {
+  const map = getHarnessMap(home);
+  return Object.values(map).map((harness) => ({
+    id: harness.id,
+    name: harness.name,
+    aliases: harness.aliases,
+    rootPath: harness.rootPath,
+    note: harness.note || '',
+    targets: harness.targets,
+    detected: harness.detect(),
+  }));
+}
+
+export function detectHarnesses(home = getHome()) {
+  return listAllHarnesses(home).filter((harness) => harness.detected);
+}
+
+export function resolveHarnessId(input, home = getHome()) {
+  if (!input) return null;
+  const normalized = String(input).trim().toLowerCase();
+  const map = getHarnessMap(home);
+  if (map[normalized]) return normalized;
+  for (const harness of Object.values(map)) {
+    if (harness.name.toLowerCase() === normalized) return harness.id;
+    if ((harness.aliases || []).includes(normalized)) return harness.id;
+  }
+  return null;
+}
+
+export function parseHarnessIds(input, home = getHome()) {
+  const rawList = Array.isArray(input)
+    ? input.flatMap((entry) => String(entry).split(','))
+    : String(input || '').split(',');
+  const resolved = [];
+  const unknown = [];
+  for (const token of rawList.map((value) => value.trim()).filter(Boolean)) {
+    const id = resolveHarnessId(token, home);
+    if (id) resolved.push(id);
+    else unknown.push(token);
+  }
+  return { ids: [...new Set(resolved)], unknown };
+}
+
+export function getHarnessById(id, home = getHome()) {
+  const resolved = resolveHarnessId(id, home);
+  if (!resolved) return null;
+  return listAllHarnesses(home).find((harness) => harness.id === resolved) || null;
+}
+
+export function printHarnessStatus(harnesses = listAllHarnesses()) {
+  console.log(pc.cyan('\nDetected harnesses\n'));
+  for (const harness of harnesses) {
+    if (harness.detected) {
+      console.log(pc.green(`  + ${harness.name.padEnd(15)} ${pc.dim(harness.targets.skills)}`));
     } else {
-      console.log(pc.dim(`  ✗ ${harness.name.padEnd(16)} (not found)`));
+      console.log(pc.dim(`  - ${harness.name.padEnd(15)} (not detected)`));
     }
   }
-
   console.log('');
 }
 
-// ─── Sync Operations ─────────────────────────────────────────────────────────
+async function isSymlinkToTarget(dest, expectedSrc) {
+  try {
+    const stat = await fs.lstat(dest);
+    if (!stat.isSymbolicLink()) return false;
+    const rawTarget = await fs.readlink(dest);
+    const resolvedTarget = path.resolve(path.dirname(dest), rawTarget);
+    return path.resolve(expectedSrc) === resolvedTarget;
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Syncs a source directory to a harness target path.
- * Supports copy, symlink/junction, or auto-fallback materialization.
- * When ownership is supplied, it also prunes previous Takomi-owned items
- * that are no longer in the source while preserving manual or modified files.
- *
- * @param {string} sourcePath  - Source directory (e.g., ~/.takomi/skills/)
- * @param {string} targetPath  - Destination directory (e.g., ~/.gemini/config/skills/)
- * @param {string} label       - Human-readable label for logging
- * @returns {Promise<number|object>}  - Number of items materialized, or details
+ * Syncs an explicit list of skill names from storeSkillsDir into a single target
+ * directory. Supports dryRun planning, symlink/junction/copy modes, and SHA-256
+ * ownership safety so manual and modified skills are never overwritten or deleted.
  */
-export async function syncDirectory(sourcePath, targetPath, label = '', options = {}) {
-  if (!targetPath) return options.returnDetails ? { copied: 0, pruned: 0, preservedManual: [], preservedModified: [], owned: {} } : 0;
+export async function syncSkillsList(storeSkillsDir, targetPath, skillNames, options = {}) {
+  const {
+    owned = {},
+    preserveManual = true,
+    prune = true,
+    linkMode = 'auto',
+    dryRun = false,
+    pendingInStore = null,
+  } = options;
+  const pendingSet = pendingInStore ? new Set(pendingInStore) : null;
+
+  const previousOwned = normalizeOwnedMap(owned);
+  const nextOwned = { ...previousOwned };
+  const desired = [...new Set(skillNames || [])].sort();
+  const desiredSet = new Set(desired);
+
+  const added = [];
+  const updated = [];
+  const unchanged = [];
+  const removed = [];
+  const preservedManual = [];
+  const preservedModified = [];
+  const missingInStore = [];
+  const symlinkFallbacks = [];
+  let linked = 0;
+  let copied = 0;
+
+  if (!targetPath) {
+    return {
+      ok: true,
+      targetPath: null,
+      added,
+      updated,
+      unchanged,
+      removed,
+      preservedManual,
+      preservedModified,
+      missingInStore,
+      symlinkFallbacks,
+      linked,
+      copied,
+      owned: {},
+    };
+  }
 
   try {
-    await fs.ensureDir(targetPath);
+    if (!dryRun) await fs.ensureDir(targetPath);
 
-    const items = (await fs.readdir(sourcePath)).sort();
-    const itemSet = new Set(items);
-    const previousOwned = normalizeOwnedMap(options.owned);
-    const nextOwned = {};
-    const preservedManual = [];
-    const preservedModified = [];
-    const symlinkFallbacks = [];
-    const linkMode = options.linkMode || process.env.TAKOMI_HARNESS_SYNC_MODE || 'copy';
-    let copied = 0;
-    let linked = 0;
-    let pruned = 0;
-
-    if (options.prune && Object.keys(previousOwned).length > 0) {
+    if (prune) {
       for (const [item, ownedEntry] of Object.entries(previousOwned)) {
-        if (itemSet.has(item)) continue;
+        if (desiredSet.has(item)) continue;
         const dest = path.join(targetPath, item);
-        if (!await fs.pathExists(dest)) continue;
+        const destStat = await fs.lstat(dest).catch(() => null);
+        if (!destStat) {
+          delete nextOwned[item];
+          continue;
+        }
         const currentHash = await hashPath(dest);
         if (currentHash && currentHash === ownedEntry.hash) {
-          await fs.remove(dest);
-          pruned++;
+          if (!dryRun) await fs.remove(dest);
+          delete nextOwned[item];
+          removed.push(item);
         } else {
           preservedModified.push(item);
-          nextOwned[item] = ownedEntry;
         }
       }
     }
 
-    for (const item of items) {
-      const src = path.join(sourcePath, item);
+    for (const item of desired) {
+      const src = path.join(storeSkillsDir, item);
       const dest = path.join(targetPath, item);
       const previous = previousOwned[item];
 
-      if (await fs.pathExists(dest)) {
+      const srcExists = await fs.pathExists(src);
+      const willExistInStore = srcExists || (dryRun && Boolean(pendingSet?.has(item)));
+      if (!willExistInStore) {
+        missingInStore.push(item);
+        continue;
+      }
+
+      const destStat = await fs.lstat(dest).catch(() => null);
+      if (destStat) {
         const currentHash = await hashPath(dest);
-        if (options.preserveManual && !previous) {
+        if (preserveManual && !previous) {
           preservedManual.push(item);
           continue;
         }
         if (previous?.hash && currentHash && currentHash !== previous.hash) {
           preservedModified.push(item);
-          nextOwned[item] = previous;
           continue;
         }
-        await fs.remove(dest);
+
+        const alreadyLinked = (linkMode === 'symlink' || linkMode === 'auto') && await isSymlinkToTarget(dest, src);
+        const alreadySameCopy = srcExists && linkMode === 'copy' && !destStat.isSymbolicLink() && (await hashPath(src)) === currentHash;
+        if (alreadyLinked || alreadySameCopy) {
+          unchanged.push(item);
+          if (alreadyLinked) linked++;
+          else copied++;
+          continue;
+        }
+
+        if (!dryRun) {
+          await fs.remove(dest);
+          const materialized = await materializeOwnedTree(src, dest, { linkMode });
+          nextOwned[item] = {
+            hash: await hashPath(dest),
+            targetPath: dest,
+            sourcePath: path.resolve(src),
+            syncMethod: materialized.method,
+            syncedAt: new Date().toISOString(),
+          };
+          if (materialized.method === 'symlink') linked++;
+          else copied++;
+          if (materialized.fallbackError) symlinkFallbacks.push(`${item}: ${materialized.fallbackError}`);
+        }
+        updated.push(item);
+        continue;
       }
 
-      const materialized = await materializeOwnedTree(src, dest, { linkMode });
-      nextOwned[item] = {
-        hash: await hashPath(dest),
-        targetPath: dest,
-        sourcePath: path.resolve(src),
-        syncMethod: materialized.method,
-        syncedAt: new Date().toISOString(),
-      };
-      if (materialized.method === 'symlink') linked++;
-      else copied++;
-      if (materialized.fallbackError) symlinkFallbacks.push(`${item}: ${materialized.fallbackError}`);
+      if (!dryRun) {
+        const materialized = await materializeOwnedTree(src, dest, { linkMode });
+        nextOwned[item] = {
+          hash: await hashPath(dest),
+          targetPath: dest,
+          sourcePath: path.resolve(src),
+          syncMethod: materialized.method,
+          syncedAt: new Date().toISOString(),
+        };
+        if (materialized.method === 'symlink') linked++;
+        else copied++;
+        if (materialized.fallbackError) symlinkFallbacks.push(`${item}: ${materialized.fallbackError}`);
+      }
+      added.push(item);
     }
 
-    if (label) {
-      const suffix = pruned ? `, removed ${pruned}` : '';
-      const methodSummary = linked ? `${linked} linked, ${copied} copied` : `${copied} copied`;
-      console.log(pc.green(`  ✔ ${label} (${methodSummary}${suffix})`));
-      if (preservedManual.length) console.log(pc.yellow(`    Preserved manual items: ${preservedManual.join(', ')}`));
-      if (preservedModified.length) console.log(pc.yellow(`    Preserved modified Takomi-owned items: ${preservedModified.join(', ')}`));
-      if (symlinkFallbacks.length) console.log(pc.yellow(`    Symlink fallback copies: ${symlinkFallbacks.join('; ')}`));
-    }
-
-    const details = { copied: copied + linked, linked, copyCount: copied, pruned, preservedManual, preservedModified, symlinkFallbacks, owned: Object.fromEntries(Object.entries(nextOwned).sort(([a], [b]) => a.localeCompare(b))) };
-    return options.returnDetails ? details : copied + linked;
+    const sortedOwned = Object.fromEntries(Object.entries(nextOwned).sort(([a], [b]) => a.localeCompare(b)));
+    return {
+      ok: true,
+      targetPath,
+      added,
+      updated,
+      unchanged,
+      removed,
+      preservedManual: [...new Set(preservedManual)].sort(),
+      preservedModified: [...new Set(preservedModified)].sort(),
+      missingInStore: [...new Set(missingInStore)].sort(),
+      symlinkFallbacks,
+      linked,
+      copied,
+      owned: sortedOwned,
+    };
   } catch (error) {
-    if (label) {
-      console.log(pc.red(`  ✗ ${label}: ${error.message}`));
-    }
-    return options.returnDetails ? { copied: 0, linked: 0, copyCount: 0, pruned: 0, preservedManual: [], preservedModified: [], symlinkFallbacks: [], owned: normalizeOwnedMap(options.owned), ok: false, error: error.message } : 0;
+    return {
+      ok: false,
+      error: error.message,
+      targetPath,
+      added,
+      updated,
+      unchanged,
+      removed,
+      preservedManual,
+      preservedModified,
+      missingInStore,
+      symlinkFallbacks,
+      linked,
+      copied,
+      owned: previousOwned,
+    };
   }
 }
 
 /**
- * Syncs a single file to one or more target paths.
- * Used for custom_modes.yaml → KiloCode dual-path sync.
- *
- * @param {string}          sourceFile   - Source file path
- * @param {string|string[]} targetPaths  - One or more destination file paths
- * @param {string}          label        - Human-readable label for logging
- * @returns {Promise<number>}            - Number of successful copies
+ * Convenience wrapper syncing every item in sourcePath to targetPath.
  */
-export async function syncFile(sourceFile, targetPaths, label = '') {
-  if (!targetPaths) return 0;
-
-  const paths = Array.isArray(targetPaths) ? targetPaths : [targetPaths];
-  let count = 0;
-
-  for (const targetPath of paths) {
-    try {
-      await fs.ensureDir(path.dirname(targetPath));
-      await fs.copy(sourceFile, targetPath, { overwrite: true });
-      count++;
-    } catch (error) {
-      console.log(pc.yellow(`  ⚠ Could not sync to ${path.basename(path.dirname(targetPath))}: ${error.message}`));
+export async function syncDirectory(sourcePath, targetPath, label = '', options = {}) {
+  if (!targetPath || !await fs.pathExists(sourcePath)) {
+    return options.returnDetails
+      ? { copied: 0, linked: 0, copyCount: 0, pruned: 0, preservedManual: [], preservedModified: [], symlinkFallbacks: [], owned: normalizeOwnedMap(options.owned) }
+      : 0;
+  }
+  const items = (await fs.readdir(sourcePath)).sort();
+  const result = await syncSkillsList(sourcePath, targetPath, items, options);
+  const totalMaterialized = result.added.length + result.updated.length + result.unchanged.length;
+  if (label) {
+    if (!result.ok) {
+      console.log(pc.red(`  x ${label}: ${result.error}`));
+    } else {
+      const suffix = result.removed.length ? `, removed ${result.removed.length}` : '';
+      const methodSummary = result.linked ? `${result.linked} linked, ${result.copied} copied` : `${result.copied} copied`;
+      console.log(pc.green(`  + ${label} (${methodSummary}${suffix})`));
     }
   }
-
-  if (label && count > 0) {
-    console.log(pc.green(`  ✔ ${label} (${count} path${count > 1 ? 's' : ''})`));
-  }
-
-  return count;
+  if (!options.returnDetails) return totalMaterialized;
+  return {
+    ok: result.ok,
+    error: result.error,
+    copied: totalMaterialized,
+    linked: result.linked,
+    copyCount: result.copied,
+    pruned: result.removed.length,
+    preservedManual: result.preservedManual,
+    preservedModified: result.preservedModified,
+    symlinkFallbacks: result.symlinkFallbacks,
+    owned: result.owned,
+  };
 }
 
-/**
- * Syncs skills, workflows, and yamls from the global store to a single harness.
- *
- * @param {{id: string, name: string, targets: object}} harness  - Harness config
- * @param {string} storePath - Path to the global store (~/.takomi/)
- * @returns {Promise<{skills: number, workflows: number, yamls: number}>}
- */
-export async function syncToHarness(harness, storePath, options = {}) {
-  const harnessOwned = options.owned?.[harness.id] || {};
-  const results = { skills: 0, workflows: 0, yamls: 0, owned: { skills: normalizeOwnedMap(harnessOwned.skills), workflows: normalizeOwnedMap(harnessOwned.workflows) }, ok: true, errors: [] };
-  const useOwnership = Boolean(options.useOwnership);
+export async function inspectHarnessDirectory(harness, ownedMap = {}) {
+  const targetPath = harness?.targets?.skills;
+  if (!targetPath || !await fs.pathExists(targetPath)) {
+    return { exists: false, targetPath, totalOnDisk: 0, takomiManaged: 0, manual: 0, modified: 0, brokenLinks: 0, items: [] };
+  }
 
-  console.log(pc.cyan(`\n  📡 Syncing to ${harness.name}...`));
+  const normalizedOwned = normalizeOwnedMap(ownedMap);
+  const entries = (await fs.readdir(targetPath)).sort();
+  let takomiManaged = 0;
+  let manual = 0;
+  let modified = 0;
+  let brokenLinks = 0;
+  const items = [];
 
-  // Skills
-  const skillsStore = path.join(storePath, 'skills');
-  if (harness.targets.skills && await fs.pathExists(skillsStore)) {
-    const skillResult = await syncDirectory(
-      skillsStore,
-      harness.targets.skills,
-      `Skills → ${harness.name}`,
-      {
-        owned: harnessOwned.skills,
-        preserveManual: useOwnership,
-        prune: useOwnership,
-        returnDetails: useOwnership,
-        linkMode: options.linkMode,
-      },
-    );
-    if (useOwnership) {
-      results.skills = skillResult.copied;
-      results.owned.skills = skillResult.owned;
-      if (skillResult.ok === false) {
-        results.ok = false;
-        results.errors.push(skillResult.error);
+  for (const name of entries) {
+    if (name.startsWith('.')) continue;
+    const full = path.join(targetPath, name);
+    const lstat = await fs.lstat(full).catch(() => null);
+    if (!lstat) continue;
+
+    let broken = false;
+    if (lstat.isSymbolicLink()) {
+      const targetExists = await fs.pathExists(full);
+      if (!targetExists) {
+        broken = true;
+        brokenLinks++;
+      }
+    } else if (!lstat.isDirectory()) {
+      continue;
+    }
+
+    const owned = normalizedOwned[name];
+    let status = 'manual';
+    if (broken) {
+      status = 'broken-link';
+    } else if (owned) {
+      const currentHash = await hashPath(full);
+      if (owned.hash && currentHash && currentHash !== owned.hash) {
+        status = 'modified';
+        modified++;
+      } else {
+        status = 'managed';
+        takomiManaged++;
       }
     } else {
-      results.skills = skillResult;
+      manual++;
     }
+
+    items.push({
+      name,
+      status,
+      syncMethod: lstat.isSymbolicLink() ? 'symlink' : 'copy',
+    });
   }
 
-  // Workflows
-  const workflowsStore = path.join(storePath, 'workflows');
-  if (harness.targets.workflows && await fs.pathExists(workflowsStore)) {
-    const workflowResult = await syncDirectory(
-      workflowsStore,
-      harness.targets.workflows,
-      `Workflows → ${harness.name}`,
-      {
-        owned: harnessOwned.workflows,
-        preserveManual: useOwnership,
-        prune: useOwnership,
-        returnDetails: useOwnership,
-        linkMode: options.linkMode,
-      },
-    );
-    if (useOwnership) {
-      results.workflows = workflowResult.copied;
-      results.owned.workflows = workflowResult.owned;
-      if (workflowResult.ok === false) {
-        results.ok = false;
-        results.errors.push(workflowResult.error);
-      }
-    } else {
-      results.workflows = workflowResult;
-    }
-  }
-
-  // YAMLs (KiloCode custom_modes.yaml dual-path)
-  const yamlSource = path.join(storePath, 'agents', 'custom_modes.yaml');
-  if (harness.targets.yamls && await fs.pathExists(yamlSource)) {
-    results.yamls = await syncFile(
-      yamlSource,
-      harness.targets.yamls,
-      `custom_modes.yaml → ${harness.name}`
-    );
-  }
-
-  return results;
-}
-
-/**
- * Syncs from the global store to ALL specified harnesses.
- *
- * @param {Array} harnesses - Array of harness configs from detectHarnesses()
- * @param {string} storePath - Path to the global store (~/.takomi/)
- * @returns {Promise<object>} - Summary of sync results
- */
-export async function syncToAllHarnesses(harnesses, storePath, options = {}) {
-  const summary = {};
-
-  for (const harness of harnesses) {
-    summary[harness.id] = await syncToHarness(harness, storePath, options);
-  }
-
-  return summary;
+  return {
+    exists: true,
+    targetPath,
+    totalOnDisk: items.length,
+    takomiManaged,
+    manual,
+    modified,
+    brokenLinks,
+    items,
+  };
 }

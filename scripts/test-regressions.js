@@ -45,9 +45,13 @@ try {
     NO_COLOR: '1',
   };
 
-  const { stdout } = await execFileAsync(process.execPath, [cli, 'sync', 'not-a-target'], { cwd: repoRoot, env });
-  assert.match(stdout, /Unsupported sync target: not-a-target/, 'legacy sync alias should route to sync handling');
-  assert.doesNotMatch(stdout, /Unsupported upgrade target/, 'legacy sync alias must not route to upgrade/refresh handling');
+  let invalidRefreshFailed = false;
+  try {
+    await execFileAsync(process.execPath, [cli, 'refresh', 'not-a-target'], { cwd: repoRoot, env });
+  } catch (error) {
+    invalidRefreshFailed = error.code === 1 && /Unsupported refresh target: not-a-target/.test(error.stderr || error.stdout);
+  }
+  assert.equal(invalidRefreshFailed, true, 'invalid refresh target should fail cleanly with a clear error message');
 
   const sourceLaunchArgs = getSourceCheckoutLaunchArgs(repoRoot);
   assert.ok(sourceLaunchArgs.includes('--no-extensions'), 'source checkout launch must disable duplicate global extension discovery');

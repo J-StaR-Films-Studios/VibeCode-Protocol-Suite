@@ -40,6 +40,7 @@ fs.writeFileSync(process.env.TAKOMI_TEST_REFRESH_RECORD, JSON.stringify({
     encoding: 'utf8',
     env: {
       ...process.env,
+      TAKOMI_TEST_HOME: path.join(dir, 'test-home'),
       TAKOMI_HOME_DIR: path.join(dir, 'home'),
       TAKOMI_STORE_PATH: path.join(dir, 'home'),
       TAKOMI_SKILLS_ROOT: path.join(dir, 'skills'),
@@ -47,10 +48,24 @@ fs.writeFileSync(process.env.TAKOMI_TEST_REFRESH_RECORD, JSON.stringify({
     },
   });
   assert.equal(continuation.status, 0, continuation.stderr);
-  assert.match(continuation.stdout, /Takomi Skills Install/);
-  assert.doesNotMatch(continuation.stdout, /Updating Takomi from npm/);
+  assert.match(continuation.stdout, /Refreshing synced skills/);
+  assert.doesNotMatch(continuation.stdout, /Updating Takomi via/);
   assert.equal(await fs.pathExists(path.join(dir, 'skills', 'babysit-pr', 'SKILL.md')), true);
   assert.equal(await fs.pathExists(path.join(dir, 'skills', 'delivery-loops', 'SKILL.md')), true);
+
+  // S12: --json handoff must still emit valid JSON if updated CLI prints plain text and exits nonzero
+  await fs.writeFile(path.join(packageRoot, 'bin', 'takomi.js'), 'console.log("plain text crash"); process.exit(1);');
+  const originalLog = console.log;
+  const jsonLines = [];
+  try {
+    console.log = (message) => jsonLines.push(String(message));
+    assert.equal(runUpdatedTakomi('skills', globalRoot, { json: true }), 1);
+  } finally {
+    console.log = originalLog;
+  }
+  const parsedErr = JSON.parse(jsonLines.join('\n'));
+  assert.equal(parsedErr.ok, false);
+  assert.match(parsedErr.error, /plain text crash/);
 
   await fs.remove(path.join(packageRoot, 'bin', 'takomi.js'));
   const originalError = console.error;

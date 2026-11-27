@@ -4,11 +4,12 @@ import path from 'path';
 import { spawn, spawnSync } from 'child_process';
 import pc from 'picocolors';
 import { PATHS } from './utils.js';
-import { STORE_PATH, MANIFEST_PATH } from './store.js';
 
 const TAKOMI_PACKAGE_DIR = PATHS.root;
 
-const HOME = os.homedir();
+function getHome() {
+  return process.env.TAKOMI_TEST_HOME || os.homedir();
+}
 
 function getPathEntries() {
   return (process.env.PATH || '').split(path.delimiter).filter(Boolean);
@@ -17,9 +18,6 @@ function getPathEntries() {
 function commandExists(command) {
   const pathEntries = getPathEntries();
 
-  // Avoid shelling out on the hot launch path. On Windows, `where pi` is often
-  // ~100ms by itself; a direct PATH scan is much cheaper and good enough for
-  // npm/cmd shims. Keep `where`/`which` as a fallback for edge cases.
   const manualCandidates = process.platform === 'win32'
     ? (() => {
         const hasExtension = /\.(cmd|exe|bat|com)$/i.test(command);
@@ -42,7 +40,7 @@ function commandExists(command) {
     : spawnSync('which', [command], { stdio: 'pipe', encoding: 'utf8' });
 
   if (probe.status === 0) {
-    const matches = probe.stdout.split(/\r?\n/).map(v => v.trim()).filter(Boolean);
+    const matches = probe.stdout.split(/\r?\n/).map((v) => v.trim()).filter(Boolean);
     const preferred = process.platform === 'win32'
       ? matches.find((entry) => /\.(cmd|exe|bat)$/i.test(entry))
       : matches[0];
@@ -52,11 +50,11 @@ function commandExists(command) {
   return { found: false, path: null };
 }
 
-export function getPiAgentRoot(home = HOME) {
+export function getPiAgentRoot(home = getHome()) {
   return path.join(home, '.pi', 'agent');
 }
 
-export function getPiGlobalTargets(home = HOME) {
+export function getPiGlobalTargets(home = getHome()) {
   const agentRoot = getPiAgentRoot(home);
   return {
     root: agentRoot,
@@ -90,6 +88,7 @@ export function getBundledPiAssetTargets() {
     runtime: path.join(root, 'extensions', 'takomi-runtime'),
     subagents: path.join(root, 'extensions', 'takomi-subagents'),
     contextManager: path.join(root, 'extensions', 'takomi-context-manager'),
+    vault: path.join(root, 'extensions', 'takomi-vault'),
     prompts: path.join(root, 'prompts'),
     agents: path.join(root, 'agents'),
     themes: path.join(root, 'themes'),
@@ -112,7 +111,7 @@ async function getPackageFileEntries() {
   return Array.isArray(pkg.files) ? pkg.files : [];
 }
 
-function getGlobalNodeModulesRoot(home = HOME) {
+function getGlobalNodeModulesRoot(home = getHome()) {
   if (process.platform === 'win32') {
     return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'npm', 'node_modules');
   }
@@ -144,7 +143,7 @@ function removeRawPiSubagentsPackageEntries(settings) {
   return { changed: true, settings: { ...settings, packages: nextPackages } };
 }
 
-export async function inspectRawPiSubagentsActivation({ cwd = process.cwd(), home = HOME } = {}) {
+export async function inspectRawPiSubagentsActivation({ cwd = process.cwd(), home = getHome() } = {}) {
   const user = getPiGlobalTargets(home);
   const project = getProjectPiTargets(cwd);
   const legacyExtension = path.join(user.extensions, 'subagent');
@@ -165,7 +164,7 @@ export async function inspectRawPiSubagentsActivation({ cwd = process.cwd(), hom
   return { findings };
 }
 
-export async function disableRawPiSubagentsActivation({ cwd = process.cwd(), home = HOME } = {}) {
+export async function disableRawPiSubagentsActivation({ cwd = process.cwd(), home = getHome() } = {}) {
   const user = getPiGlobalTargets(home);
   const project = getProjectPiTargets(cwd);
   const actions = [];
@@ -213,7 +212,7 @@ export function formatRawPiSubagentsDisableActions(actions = []) {
   }).join('\n');
 }
 
-export async function inspectPiSubagentsDependency(home = HOME) {
+export async function inspectPiSubagentsDependency(home = getHome()) {
   const pkg = await getPackageJson();
   const declaredVersion = pkg?.dependencies?.['pi-subagents'] || null;
   const localPackageJson = path.join(TAKOMI_PACKAGE_DIR, 'node_modules', 'pi-subagents', 'package.json');
@@ -280,6 +279,7 @@ export async function inspectBundledPiAssets() {
     runtime: await fs.pathExists(targets.runtime),
     subagents: await fs.pathExists(targets.subagents),
     contextManager: await fs.pathExists(targets.contextManager),
+    vault: await fs.pathExists(targets.vault),
     prompts: await fs.pathExists(targets.prompts),
     agents: await fs.pathExists(targets.agents),
     themes: await fs.pathExists(targets.themes),
@@ -300,19 +300,30 @@ export async function inspectBundledPiAssets() {
   };
 }
 
-export async function inspectInstalledTakomiPiHarness(home = HOME) {
+export async function inspectInstalledTakomiPiHarness(home = getHome()) {
   const targets = getPiGlobalTargets(home);
   const runtime = path.join(targets.extensions, 'takomi-runtime');
   const subagents = path.join(targets.extensions, 'takomi-subagents');
   const contextManager = path.join(targets.extensions, 'takomi-context-manager');
+  const vault = path.join(targets.extensions, 'takomi-vault');
   const core = path.join(path.dirname(targets.root), 'src', 'pi-takomi-core');
   const piSubagentsModule = path.join(targets.root, 'node_modules', 'pi-subagents');
 
+  let extensionNames = [];
+  try {
+    if (await fs.pathExists(targets.extensions)) {
+      const entries = await fs.readdir(targets.extensions, { withFileTypes: true });
+      extensionNames = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+    }
+  } catch {}
+
   return {
     targets,
+    extensionNames,
     runtimeInstalled: await fs.pathExists(runtime),
     subagentsInstalled: await fs.pathExists(subagents),
     contextManagerInstalled: await fs.pathExists(contextManager),
+    vaultInstalled: await fs.pathExists(vault),
     coreInstalled: await fs.pathExists(core),
     piSubagentsModuleInstalled: await fs.pathExists(piSubagentsModule),
     promptsInstalled: await fs.pathExists(targets.prompts),
@@ -320,8 +331,6 @@ export async function inspectInstalledTakomiPiHarness(home = HOME) {
     themesInstalled: await fs.pathExists(targets.themes),
     settingsPresent: await fs.pathExists(targets.settings),
     routingPolicyPresent: await fs.pathExists(targets.routingPolicy),
-    manifestPresent: await fs.pathExists(MANIFEST_PATH),
-    storePresent: await fs.pathExists(STORE_PATH),
   };
 }
 
@@ -332,7 +341,7 @@ function quoteWindowsCommandArg(value) {
   return `"${text.replace(/"/g, '\\"')}"`;
 }
 
-function resolveCommandForSpawn(command, args = []) {
+export function resolveCommandForSpawn(command, args = []) {
   if (process.platform !== 'win32') return { command, args };
   if (/\.(exe|com)$/i.test(command)) return { command, args };
 
@@ -342,12 +351,33 @@ function resolveCommandForSpawn(command, args = []) {
   };
 }
 
-export function runCommand(command, args) {
+export function runCommand(command, args, options = {}) {
   const resolved = resolveCommandForSpawn(command, args);
-  return spawnSync(resolved.command, resolved.args, { stdio: 'pipe', encoding: 'utf8', shell: false });
+  return spawnSync(resolved.command, resolved.args, {
+    stdio: options.inherit ? 'inherit' : 'pipe',
+    encoding: 'utf8',
+    shell: false,
+  });
 }
 
-function runCommandWithTimeout(command, args, timeoutMs) {
+export function runCommandAsync(command, args, options = {}) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    const resolved = resolveCommandForSpawn(command, args);
+    const child = spawn(resolved.command, resolved.args, {
+      stdio: options.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: !options.inherit,
+    });
+    child.stdout?.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.on('error', (error) => resolve({ status: 1, stdout, stderr, error }));
+    child.on('close', (code) => resolve({ status: code ?? 1, stdout, stderr }));
+  });
+}
+
+function runCommandWithTimeout(command, args, timeoutMs, { onOutput } = {}) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -384,27 +414,34 @@ function runCommandWithTimeout(command, args, timeoutMs) {
     }, timeoutMs);
     timer.unref?.();
 
-    child.stdout?.on('data', (chunk) => { stdout += chunk.toString(); });
-    child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
+    child.stdout?.on('data', (chunk) => {
+      const text = chunk.toString();
+      stdout += text;
+      onOutput?.(text);
+    });
+    child.stderr?.on('data', (chunk) => {
+      const text = chunk.toString();
+      stderr += text;
+      onOutput?.(text);
+    });
     child.on('error', (error) => finish({ status: 1, error }));
     child.on('close', (code) => finish({ status: timedOut ? null : code }));
   });
 }
 
-async function installOrUpdatePiCli({ force = false } = {}) {
+function getNpmCommands() {
+  return process.platform === 'win32' ? ['npm.cmd', 'npm'] : ['npm'];
+}
+
+async function installOrUpdatePiCli({ force = false, quiet = false } = {}) {
   const before = await detectPiCommand();
   if (before.installed && !force) {
-    return { ok: true, changed: false, report: 'Pi already available.' };
+    return { ok: true, changed: false, version: before.version, report: `Pi ${before.version || ''}`.trim() };
   }
 
-  const attempts = [
-    { command: 'npm', args: ['install', '-g', '@earendil-works/pi-coding-agent'] },
-    { command: 'npm.cmd', args: ['install', '-g', '@earendil-works/pi-coding-agent'] },
-  ];
-
   let lastError = 'Unknown install failure.';
-  for (const attempt of attempts) {
-    const result = runCommand(attempt.command, attempt.args);
+  for (const command of getNpmCommands()) {
+    const result = await runCommandAsync(command, ['install', '-g', '@earendil-works/pi-coding-agent'], { inherit: false });
     if (result.status === 0) {
       const after = await detectPiCommand();
       if (after.installed) {
@@ -416,7 +453,7 @@ async function installOrUpdatePiCli({ force = false } = {}) {
           action: force ? 'Updated' : 'Installed',
         };
       }
-      lastError = 'npm install reported success, but pi was still not detected.';
+      lastError = 'npm install reported success, but pi was still not detected on PATH.';
       continue;
     }
     lastError = [result.stdout, result.stderr].filter(Boolean).join('\n').trim() || lastError;
@@ -425,46 +462,36 @@ async function installOrUpdatePiCli({ force = false } = {}) {
   return { ok: false, changed: false, report: lastError };
 }
 
-export async function ensurePiInstalled() {
-  return installOrUpdatePiCli({ force: false });
+export async function ensurePiInstalled(options = {}) {
+  return installOrUpdatePiCli({ force: false, ...options });
 }
 
-export async function updatePiCliPackage() {
-  return installOrUpdatePiCli({ force: true });
+export async function updatePiCliPackage(options = {}) {
+  return installOrUpdatePiCli({ force: true, ...options });
 }
 
 export function printPiInstallResult(result) {
   if (result.ok) {
-    console.log(pc.green(`✔ ${result.action || (result.changed ? 'Installed' : 'Validated')} Pi`));
-    if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-4).join('\n')));
+    console.log(pc.green(`+ ${result.action || (result.changed ? 'Installed' : 'Verified')} Pi${result.version ? ` (${result.version})` : ''}`));
     return;
   }
-  console.log(pc.red('✗ Failed to install Pi'));
+  console.log(pc.red('x Failed to install Pi'));
   if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-8).join('\n')));
 }
 
-export async function ensurePiSubagentsInstalled() {
+export async function ensurePiSubagentsInstalled({ quiet = false } = {}) {
   const before = await inspectPiSubagentsDependency();
   if (before.localInstalled || before.globalInstalled) {
     return { ok: true, changed: false, report: 'pi-subagents already available.' };
   }
 
-  const attempts = [
-    { command: 'npm', args: ['install', '-g', 'pi-subagents'] },
-    { command: 'npm.cmd', args: ['install', '-g', 'pi-subagents'] },
-  ];
-
   let lastError = 'Unknown install failure.';
-  for (const attempt of attempts) {
-    const result = runCommand(attempt.command, attempt.args);
+  for (const command of getNpmCommands()) {
+    const result = await runCommandAsync(command, ['install', '-g', 'pi-subagents'], { inherit: false });
     if (result.status === 0) {
       const after = await inspectPiSubagentsDependency();
       if (after.localInstalled || after.globalInstalled) {
-        return {
-          ok: true,
-          changed: true,
-          report: (result.stdout || result.stderr || 'Installed pi-subagents.').trim(),
-        };
+        return { ok: true, changed: true, report: 'Installed pi-subagents.' };
       }
       lastError = 'npm install reported success, but pi-subagents was still not detected.';
       continue;
@@ -477,11 +504,10 @@ export async function ensurePiSubagentsInstalled() {
 
 export function printPiSubagentsInstallResult(result) {
   if (result.ok) {
-    console.log(pc.green(`✔ ${result.changed ? 'Installed' : 'Validated'} pi-subagents`));
-    if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-4).join('\n')));
+    console.log(pc.green(`+ ${result.changed ? 'Installed' : 'Verified'} pi-subagents`));
     return;
   }
-  console.log(pc.red('✗ Failed to install pi-subagents'));
+  console.log(pc.red('x Failed to install pi-subagents'));
   if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-8).join('\n')));
 }
 
@@ -492,30 +518,34 @@ function getPiPackageUpdateTimeoutMs(timeoutMs) {
   return 180_000;
 }
 
-export async function updatePiManagedPackages({ timeoutMs } = {}) {
+export async function updatePiManagedPackages({ timeoutMs, onProgress } = {}) {
   if (process.env.TAKOMI_SKIP_PI_PACKAGE_UPDATE === '1') {
-    return { ok: true, changed: false, report: 'Skipped Pi extension package update because TAKOMI_SKIP_PI_PACKAGE_UPDATE=1.' };
+    return { ok: true, changed: false, report: 'Skipped Pi extension package update (TAKOMI_SKIP_PI_PACKAGE_UPDATE=1).' };
   }
 
   const pi = await detectPiCommand({ includeVersion: false });
   if (!pi.installed) return { ok: false, changed: false, report: 'Pi is not installed.' };
 
-  // Only reconcile Pi-managed extension/package entries here. Plain `pi update`
-  // also self-updates the Pi CLI (`npm install -g @earendil-works/pi-coding-agent`).
-  // If Takomi times out and kills that process, npm can leave the global `pi`
-  // shim temporarily removed on Windows. `--extensions` avoids touching the Pi
-  // executable while still updating optional/user package packs.
   const effectiveTimeoutMs = getPiPackageUpdateTimeoutMs(timeoutMs);
   const command = pi.path || 'pi';
   const updateArgs = ['update', '--extensions'];
   const updateCommandText = `pi ${updateArgs.join(' ')}`;
-  const result = await runCommandWithTimeout(command, updateArgs, effectiveTimeoutMs);
+
+  const result = await runCommandWithTimeout(command, updateArgs, effectiveTimeoutMs, {
+    onOutput: (chunk) => {
+      if (!onProgress) return;
+      for (const line of chunk.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+        onProgress(line);
+      }
+    },
+  });
+
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   if (result.timedOut) {
     return {
       ok: false,
       changed: false,
-      report: `Timed out after ${Math.round(effectiveTimeoutMs / 1000)}s while running \`${updateCommandText}\`. Takomi setup is complete; retry package updates later with \`${updateCommandText}\` or skip this step with TAKOMI_SKIP_PI_PACKAGE_UPDATE=1. Increase the timeout with TAKOMI_PI_PACKAGE_UPDATE_TIMEOUT_MS=<ms>. Last output:\n${output}`.trim(),
+      report: `Timed out after ${Math.round(effectiveTimeoutMs / 1000)}s while running \`${updateCommandText}\`. Retry later or set TAKOMI_SKIP_PI_PACKAGE_UPDATE=1.`,
     };
   }
 
@@ -528,20 +558,22 @@ export async function updatePiManagedPackages({ timeoutMs } = {}) {
 
 export function printPiManagedPackageUpdateResult(result) {
   if (result.ok) {
-    console.log(pc.green('✔ Updated all Pi-managed extension packages'));
-    if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-8).join('\n')));
+    console.log(pc.green('+ Updated Pi-managed extension packages'));
+    if (result.report) console.log(pc.dim(`  ${result.report.split(/\r?\n/).slice(-4).join('\n  ')}`));
     return;
   }
-  console.log(pc.yellow('⚠ Could not update Pi-managed extension packages'));
-  if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-8).join('\n')));
+  console.log(pc.yellow('! Could not update Pi-managed extension packages'));
+  if (result.report) console.log(pc.dim(`  ${result.report.split(/\r?\n/).slice(-6).join('\n  ')}`));
 }
 
-export async function inspectPiHarnessEnvironment(cwd = process.cwd()) {
-  const pi = await detectPiCommand();
-  const bundled = await inspectBundledPiAssets();
-  const installed = await inspectInstalledTakomiPiHarness();
-  const piSubagents = await inspectPiSubagentsDependency();
-  const rawPiSubagentsActivation = await inspectRawPiSubagentsActivation({ cwd });
+export async function inspectPiHarnessEnvironment(cwd = process.cwd(), home = getHome()) {
+  const [pi, bundled, installed, piSubagents, rawPiSubagentsActivation] = await Promise.all([
+    detectPiCommand(),
+    inspectBundledPiAssets(),
+    inspectInstalledTakomiPiHarness(home),
+    inspectPiSubagentsDependency(home),
+    inspectRawPiSubagentsActivation({ cwd, home }),
+  ]);
   const project = getProjectPiTargets(cwd);
 
   return {
@@ -557,22 +589,6 @@ export async function inspectPiHarnessEnvironment(cwd = process.cwd()) {
       profilePresent: await fs.pathExists(project.takomiProfile),
     },
   };
-}
-
-function printFirstRunGuidance(reason) {
-  console.log(pc.magenta('\n🎯 Welcome to Takomi\n'));
-  if (reason) console.log(pc.yellow(reason));
-  console.log(pc.white('\nRecommended first step:'));
-  console.log(pc.cyan('  takomi setup pi'));
-  console.log(pc.dim('    Set up the Pi-native Takomi harness.'));
-  console.log(pc.white('\nOptional setup:'));
-  console.log(pc.dim('  takomi setup pi-features  Add optional Pi feature packs'));
-  console.log(pc.dim('  takomi setup skills       Install global Takomi skills'));
-  console.log(pc.dim('  takomi setup all          Set up Pi + skills'));
-  console.log(pc.white('\nDiagnostics and help:'));
-  console.log(pc.dim('  takomi doctor             Check installation health'));
-  console.log(pc.dim('  takomi status             Show connected harnesses/toolkit status'));
-  console.log(pc.dim('  takomi --help             Show all commands\n'));
 }
 
 export function getSourceCheckoutLaunchArgs(cwd) {
@@ -602,11 +618,6 @@ export function getSourceCheckoutLaunchArgs(cwd) {
 
   if (!isTakomiSourceCheckout) return [];
 
-  // Normal Pi auto-discovery would load both the globally installed Takomi
-  // extensions and this checkout's project copies. Besides tool conflicts,
-  // both runtime instances register lifecycle/UI handlers, which causes slow
-  // startup and duplicated headers/widgets/footers. Match scripts/pi-dev.ps1:
-  // disable discovery and load exactly one local development set.
   return [
     '--no-extensions',
     ...required.flatMap((entry) => ['--extension', entry]),
@@ -617,7 +628,7 @@ export function getSourceCheckoutLaunchArgs(cwd) {
   ];
 }
 
-export async function launchTakomiHarness(cwd = process.cwd()) {
+export async function launchTakomiHarness(cwd = process.cwd(), { onNeedsSetup } = {}) {
   const launchArgs = getSourceCheckoutLaunchArgs(cwd);
   const localCli = path.join(cwd, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
   const sourceCheckout = launchArgs.length > 0;
@@ -625,11 +636,7 @@ export async function launchTakomiHarness(cwd = process.cwd()) {
     console.error('Local Pi is missing. Run pnpm install in this source checkout first.');
     return 1;
   }
-  // Keep the common `takomi` path lean. A full environment inspection shells out
-  // to `pi --version`, which costs multiple seconds on Windows before Pi even
-  // starts. For launch we only need to know the command exists and the required
-  // global Takomi extensions are present; `takomi doctor` still performs the
-  // complete diagnostic check.
+
   const [pi, installed] = sourceCheckout
     ? [{ installed: true, path: process.execPath }, null]
     : await Promise.all([
@@ -637,21 +644,24 @@ export async function launchTakomiHarness(cwd = process.cwd()) {
         inspectInstalledTakomiPiHarness(),
       ]);
 
-  if (!pi.installed) {
-    printFirstRunGuidance('Pi is not installed yet.');
-    return 1;
-  }
-
-  if (!sourceCheckout && (!installed?.runtimeInstalled || !installed.subagentsInstalled)) {
-    printFirstRunGuidance('Takomi Pi harness is not fully installed yet.');
+  if (!pi.installed || (!sourceCheckout && installed.extensionNames.length === 0)) {
+    const reason = !pi.installed
+      ? 'Pi CLI is not installed yet.'
+      : 'No Takomi Pi extensions are installed yet.';
+    if (onNeedsSetup) {
+      const recovered = await onNeedsSetup(reason);
+      if (recovered) return launchTakomiHarness(cwd);
+      return 1;
+    }
+    console.log(pc.yellow(`\n${reason}`));
+    console.log(pc.white('Run `takomi setup` to install Pi and choose your extensions and skills.'));
+    console.log(pc.dim('Non-interactive: takomi setup --pi --skills core --yes\n'));
     return 1;
   }
 
   const env = {
     ...process.env,
     TAKOMI_HARNESS: '1',
-    // Avoid Pi's blocking startup version check on this wrapped launch path.
-    // Takomi runtime schedules its own UI-safe delayed check after session_start.
     PI_SKIP_VERSION_CHECK: process.env.PI_SKIP_VERSION_CHECK ?? '1',
     TAKOMI_DELAYED_PI_VERSION_CHECK: process.env.TAKOMI_DELAYED_PI_VERSION_CHECK ?? '1',
   };

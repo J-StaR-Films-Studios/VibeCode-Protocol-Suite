@@ -1,8 +1,11 @@
 import fs from 'fs-extra';
+import os from 'os';
+import path from 'path';
 import prompts from 'prompts';
 import pc from 'picocolors';
-import { detectPiCommand, getPiGlobalTargets, runCommand } from './pi-harness.js';
-import { setupComputerUse } from './computer-use/setup.js';
+import { detectPiCommand, getPiGlobalTargets, runCommandAsync } from './pi-harness.js';
+import { setupComputerUse, disableComputerUse } from './computer-use/setup.js';
+import { computerUsePaths, loadComputerUseConfig } from '../.pi/extensions/takomi-computer-use/config.js';
 
 export const TAKOMI_PI_OPTIONAL_FEATURES = [
   {
@@ -10,6 +13,7 @@ export const TAKOMI_PI_OPTIONAL_FEATURES = [
     title: 'Codex desktop computer use (Windows, opt-in)',
     packageSpec: 'bundled:takomi-computer-use',
     bundled: true,
+    platform: 'win32',
     selectedByDefault: false,
     recommended: false,
     description: 'Reuse a desktop MCP or installed Codex runtime, with per-app approvals.',
@@ -21,7 +25,7 @@ export const TAKOMI_PI_OPTIONAL_FEATURES = [
     npmPackage: '@juicesharp/rpiv-ask-user-question',
     selectedByDefault: true,
     recommended: true,
-    description: 'Structured model questions for Genesis/design clarification. Default Takomi add-on.',
+    description: 'Structured model questions for Genesis/design clarification.',
   },
   {
     id: 'takomi-todo',
@@ -30,7 +34,7 @@ export const TAKOMI_PI_OPTIONAL_FEATURES = [
     npmPackage: '@juicesharp/rpiv-todo',
     selectedByDefault: false,
     recommended: false,
-    description: 'Live model todo overlay. Optional while it is being tested.',
+    description: 'Live model todo overlay.',
   },
   {
     id: 'takomi-browser-qa',
@@ -57,7 +61,7 @@ function packageIdentity(packageSpec) {
   const withoutPrefix = packageSpec.slice(4);
   if (withoutPrefix.startsWith('@')) {
     const parts = withoutPrefix.split('@');
-    return `${parts[0]}@${parts[1]}`;
+    return `@${parts[1]}`;
   }
   return withoutPrefix.split('@')[0];
 }
@@ -76,34 +80,51 @@ function packageMatches(entry, packageSpec) {
   return packageIdentity(source) === packageIdentity(packageSpec);
 }
 
-async function readGlobalPiSettings() {
+async function readGlobalPiSettings(home = process.env.TAKOMI_TEST_HOME || os.homedir()) {
   try {
-    return await fs.readJson(getPiGlobalTargets().settings);
+    return await fs.readJson(getPiGlobalTargets(home).settings);
   } catch {
     return {};
   }
 }
 
-export async function getInstalledPiPackageSpecs() {
-  const settings = await readGlobalPiSettings();
+export async function getInstalledPiPackageSpecs(home = process.env.TAKOMI_TEST_HOME || os.homedir()) {
+  const settings = await readGlobalPiSettings(home);
   return Array.isArray(settings.packages) ? settings.packages : [];
 }
 
-export async function isPiPackageInstalled(packageSpec) {
-  const packages = await getInstalledPiPackageSpecs();
+export async function isPiPackageInstalled(packageSpec, home = process.env.TAKOMI_TEST_HOME || os.homedir()) {
+  const packages = await getInstalledPiPackageSpecs(home);
   return packages.some((entry) => packageMatches(entry, packageSpec));
 }
 
-export async function installPiPackage(packageSpec) {
-  const pi = await detectPiCommand();
+export async function inspectPiOptionalFeatures({ home = process.env.TAKOMI_TEST_HOME || os.homedir(), platform = process.platform } = {}) {
+  const packages = await getInstalledPiPackageSpecs(home);
+  let computerUseEnabled = false;
+  try {
+    const config = await loadComputerUseConfig(computerUsePaths(home).config);
+    computerUseEnabled = Boolean(config?.enabled);
+  } catch {}
+
+  return TAKOMI_PI_OPTIONAL_FEATURES.map((feature) => ({
+    ...feature,
+    available: !feature.platform || feature.platform === platform,
+    installed: feature.bundled
+      ? computerUseEnabled
+      : packages.some((entry) => packageMatches(entry, feature.packageSpec)),
+  }));
+}
+
+export async function installPiPackage(packageSpec, { home = process.env.TAKOMI_TEST_HOME || os.homedir() } = {}) {
+  const pi = await detectPiCommand({ includeVersion: false });
   if (!pi.installed) return { ok: false, changed: false, report: 'Pi is not installed.' };
 
-  if (await isPiPackageInstalled(packageSpec)) {
-    return { ok: true, changed: false, report: `${packageSpec} already listed in Pi settings.` };
+  if (await isPiPackageInstalled(packageSpec, home)) {
+    return { ok: true, changed: false, report: `${packageSpec} is already listed in Pi settings.` };
   }
 
   const command = pi.path || 'pi';
-  const result = runCommand(command, ['install', packageSpec]);
+  const result = await runCommandAsync(command, ['install', packageSpec]);
   const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   return {
     ok: result.status === 0,
@@ -112,86 +133,153 @@ export async function installPiPackage(packageSpec) {
   };
 }
 
-export async function installPiOptionalFeatures(featureIds) {
+export async function uninstallPiPackage(packageSpec, { home = process.env.TAKOMI_TEST_HOME || os.homedir() } = {}) {
+  if (!await isPiPackageInstalled(packageSpec, home)) {
+    return { ok: true, changed: false, report: `${packageSpec} is not installed.` };
+  }
+
+  const pi = await detectPiCommand({ includeVersion: false });
+  if (pi.installed) {
+    const command = pi.path || 'pi';
+    const result = await runCommandAsync(command, ['remove', packageSpec]);
+    if (result.status === 0 && !(await isPiPackageInstalled(packageSpec, home))) {
+      const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+      return { ok: true, changed: true, report: output || `Removed ${packageSpec}.` };
+    }
+  }
+
+  // Fallback: remove matching package entry from ~/.pi/agent/settings.json with backup.
+  const settingsPath = getPiGlobalTargets(home).settings;
+  if (!await fs.pathExists(settingsPath)) {
+    return { ok: true, changed: false, report: `${packageSpec} is not listed in Pi settings.` };
+  }
+  const settings = await fs.readJson(settingsPath);
+  const before = Array.isArray(settings.packages) ? settings.packages : [];
+  const next = before.filter((entry) => !packageMatches(entry, packageSpec));
+  if (next.length === before.length) {
+    return { ok: true, changed: false, report: `${packageSpec} is not listed in Pi settings.` };
+  }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  await fs.copy(settingsPath, `${settingsPath}.takomi-backup-${stamp}`);
+  await fs.writeJson(settingsPath, { ...settings, packages: next }, { spaces: 2 });
+  return { ok: true, changed: true, report: `Removed ${packageSpec} from ${settingsPath}.` };
+}
+
+export async function reconcilePiOptionalFeatures(targetIds, { dryRun = false, home = process.env.TAKOMI_TEST_HOME || os.homedir(), platform = process.platform, onStep = null } = {}) {
+  const current = await inspectPiOptionalFeatures({ home, platform });
+  const targetSet = new Set(targetIds || []);
+  const toInstall = current.filter((feature) => targetSet.has(feature.id) && !feature.installed && feature.available);
+  const toRemove = current.filter((feature) => !targetSet.has(feature.id) && feature.installed);
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      toInstall: toInstall.map((f) => f.id),
+      toRemove: toRemove.map((f) => f.id),
+      results: [],
+    };
+  }
+
+  const results = [];
+  for (const feature of toInstall) {
+    let result;
+    if (feature.bundled) {
+      try { result = await setupComputerUse({ home }); }
+      catch (error) { result = { ok: false, changed: false, report: error.message }; }
+    } else {
+      result = onStep
+        ? await onStep(`Installing ${feature.title} (${feature.packageSpec})...`, () => installPiPackage(feature.packageSpec, { home }))
+        : await installPiPackage(feature.packageSpec, { home });
+    }
+    results.push({ action: 'install', feature, ...result });
+  }
+
+  for (const feature of toRemove) {
+    let result;
+    if (feature.bundled) {
+      const report = await disableComputerUse(home);
+      result = { ok: true, changed: true, report };
+    } else {
+      result = onStep
+        ? await onStep(`Removing ${feature.title} (${feature.packageSpec})...`, () => uninstallPiPackage(feature.packageSpec, { home }))
+        : await uninstallPiPackage(feature.packageSpec, { home });
+    }
+    results.push({ action: 'remove', feature, ...result });
+  }
+
+  return {
+    dryRun: false,
+    toInstall: toInstall.map((f) => f.id),
+    toRemove: toRemove.map((f) => f.id),
+    results,
+  };
+}
+
+export async function installPiOptionalFeatures(featureIds, options = {}) {
   const selected = TAKOMI_PI_OPTIONAL_FEATURES.filter((feature) => featureIds.includes(feature.id));
   const results = [];
   for (const feature of selected) {
     let result;
     if (feature.bundled) {
-      try { result = await setupComputerUse(); }
+      try { result = await setupComputerUse(options); }
       catch (error) { result = { ok: false, changed: false, report: error.message }; }
-    } else result = await installPiPackage(feature.packageSpec);
-    results.push({ feature, ...result });
+    } else {
+      result = await installPiPackage(feature.packageSpec, options);
+    }
+    results.push({ action: 'install', feature, ...result });
   }
   return results;
 }
 
 export function printPiOptionalFeatureResults(results) {
   if (!results.length) {
-    console.log(pc.dim('  Optional Pi features skipped.'));
+    console.log(pc.dim('  No optional Pi feature pack changes.'));
     return;
   }
 
   for (const result of results) {
-    const icon = result.ok ? (result.changed ? pc.green('✔') : pc.dim('•')) : pc.yellow('⚠');
-    const action = result.feature.bundled
-      ? (result.ok ? (result.changed ? 'Enabled' : 'Skipped') : 'Could not enable')
-      : (result.ok ? (result.changed ? 'Installed' : 'Already installed') : 'Could not install');
-    console.log(`${icon} ${action} ${result.feature.title} (${result.feature.packageSpec})`);
-    if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-4).join('\n')));
+    const icon = result.ok ? (result.changed ? pc.green('+') : pc.dim('-')) : pc.yellow('!');
+    const cancelled = /cancel/i.test(result.report || '');
+    const verb = result.action === 'remove'
+      ? (result.ok ? (result.changed ? 'Removed' : 'Not installed') : 'Could not remove')
+      : (result.ok ? (result.changed ? 'Installed' : (cancelled ? 'Skipped' : 'Already installed')) : 'Could not install');
+    console.log(`  ${icon} ${verb} ${result.feature.title} (${result.feature.packageSpec})`);
+    if (result.report && !result.ok) {
+      console.log(pc.dim(`    ${result.report.split(/\r?\n/).slice(-3).join('\n    ')}`));
+    }
   }
 }
 
 export async function selectPiOptionalFeatures(options = {}) {
-  const { interactive = true } = options;
+  const { interactive = true, home = process.env.TAKOMI_TEST_HOME || os.homedir(), platform = process.platform } = options;
   if (!interactive) {
     return TAKOMI_PI_OPTIONAL_FEATURES
       .filter((feature) => feature.selectedByDefault)
       .map((feature) => feature.id);
   }
 
-  const modeResponse = await prompts({
-    type: 'select',
-    name: 'mode',
-    message: 'Optional Pi features to install?',
-    choices: [
-      { title: 'Recommended defaults', value: 'recommended', description: 'Takomi Interview now; keep other packs optional' },
-      { title: 'Select all', value: 'all', description: 'Install every official optional Takomi Pi pack' },
-      { title: 'Manual selection', value: 'manual', description: 'Choose individual optional packages' },
-      { title: 'Skip optional features', value: 'skip', description: 'Only install the Takomi core harness' },
-    ],
-    initial: 0,
-  });
-
-  if (!modeResponse.mode || modeResponse.mode === 'skip') return [];
-  if (modeResponse.mode === 'all') return TAKOMI_PI_OPTIONAL_FEATURES.map((feature) => feature.id);
-  if (modeResponse.mode === 'recommended') {
-    return TAKOMI_PI_OPTIONAL_FEATURES
-      .filter((feature) => feature.selectedByDefault || feature.recommended)
-      .map((feature) => feature.id);
-  }
-
-  const manualResponse = await prompts({
+  const catalog = (await inspectPiOptionalFeatures({ home, platform })).filter((feature) => feature.available);
+  const response = await prompts({
     type: 'multiselect',
     name: 'features',
-    message: 'Select optional Takomi Pi feature packs:',
-    choices: TAKOMI_PI_OPTIONAL_FEATURES.map((feature) => ({
-      title: feature.title,
-      value: feature.id,
-      selected: feature.selectedByDefault,
-      description: `${feature.description} (${feature.packageSpec})`,
-    })),
-    hint: '- Space to select. Press a to toggle all. Return to submit',
+    message: 'Select optional Pi feature packs (toggle to install or uninstall):',
+    choices: catalog.map((feature) => {
+      const badges = [];
+      if (feature.installed) badges.push('installed');
+      if (feature.recommended) badges.push('recommended');
+      const badgeText = badges.length ? ` [${badges.join(', ')}]` : '';
+      return {
+        title: `${feature.title}${badgeText}`,
+        value: feature.id,
+        selected: feature.installed || (!catalog.some((c) => c.installed) && feature.selectedByDefault),
+        description: `${feature.description} (${feature.packageSpec})`,
+      };
+    }),
+    hint: '- Space to toggle. Return to confirm',
   });
 
-  return manualResponse.features || [];
-}
-
-export async function offerPiOptionalFeatures(options = {}) {
-  const featureIds = await selectPiOptionalFeatures(options);
-  const results = await installPiOptionalFeatures(featureIds);
-  printPiOptionalFeatureResults(results);
-  return results;
+  if (response.features === undefined) return null;
+  return response.features;
 }
 
 export function renderPiOptionalFeatureCatalog() {

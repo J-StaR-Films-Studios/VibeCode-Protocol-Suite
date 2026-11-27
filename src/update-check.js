@@ -4,10 +4,15 @@ import path from 'path';
 import https from 'https';
 import { spawnSync } from 'child_process';
 import pc from 'picocolors';
+import { PATHS } from './utils.js';
+import { getTakomiHome } from './state.js';
 
 const CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
-const CACHE_PATH = path.join(os.homedir(), '.takomi', 'update-check.json');
 const REGISTRY_URL = 'https://registry.npmjs.org/takomi/latest';
+
+function getCachePath() {
+  return path.join(getTakomiHome(), 'update-check.json');
+}
 
 function parseVersion(version = '') {
   const [core] = String(version).replace(/^v/, '').split('-');
@@ -26,11 +31,27 @@ export function isNewerVersion(latest, current) {
   return false;
 }
 
+export function detectPackageManager(packageRoot = PATHS.root) {
+  const normalized = path.resolve(packageRoot).replace(/\\/g, '/').toLowerCase();
+  if (normalized.includes('/.bun/') || normalized.includes('/bun/install/global')) return 'bun';
+  if (normalized.includes('/pnpm/') || normalized.includes('/.pnpm/') || normalized.includes('/pnpm-global/')) return 'pnpm';
+  return 'npm';
+}
+
+function runPackageManager(pm, args, { inherit = false } = {}) {
+  const isWin = process.platform === 'win32';
+  const stdio = inherit ? 'inherit' : 'pipe';
+  if (isWin && pm !== 'bun') {
+    return spawnSync('cmd.exe', ['/d', '/s', '/c', `${pm}.cmd`, ...args], { stdio, encoding: 'utf8' });
+  }
+  return spawnSync(pm, args, { stdio, encoding: 'utf8' });
+}
+
 function fetchLatestPackageInfo(timeoutMs = 2500) {
   return new Promise((resolve) => {
     const req = https.get(REGISTRY_URL, {
       headers: {
-        'accept': 'application/json',
+        accept: 'application/json',
         'user-agent': 'takomi-update-check',
       },
       timeout: timeoutMs,
@@ -57,7 +78,7 @@ function fetchLatestPackageInfo(timeoutMs = 2500) {
 
 async function readCache() {
   try {
-    return await fs.readJson(CACHE_PATH);
+    return await fs.readJson(getCachePath());
   } catch {
     return null;
   }
@@ -65,8 +86,9 @@ async function readCache() {
 
 async function writeCache(cache) {
   try {
-    await fs.ensureDir(path.dirname(CACHE_PATH));
-    await fs.writeJson(CACHE_PATH, cache, { spaces: 2 });
+    const cachePath = getCachePath();
+    await fs.ensureDir(path.dirname(cachePath));
+    await fs.writeJson(cachePath, cache, { spaces: 2 });
   } catch {
     // Update checks must never block normal Takomi startup.
   }
@@ -98,19 +120,15 @@ export async function getLatestTakomiVersion({ currentVersion, force = false } =
 export function notifyIfTakomiUpdateAvailable(currentVersion) {
   if (process.env.TAKOMI_NO_UPDATE_CHECK === '1') return;
 
-  // Fire-and-forget by design: launching the Takomi harness must never wait on
-  // network, DNS, npm registry latency, or cache file IO.
   setTimeout(() => {
     getLatestTakomiVersion({ currentVersion })
       .then((result) => {
         if (!result?.updateAvailable) return;
-        console.log(pc.yellow(`\n⬆ Takomi ${result.latestVersion} is available (installed: ${currentVersion}).`));
-        console.log(pc.dim('  Run: takomi upgrade'));
+        console.log(pc.yellow(`\nTakomi ${result.latestVersion} is available (installed: ${currentVersion}).`));
+        console.log(pc.dim('  Run: takomi refresh'));
         console.log(pc.dim('  Disable this check with TAKOMI_NO_UPDATE_CHECK=1.\n'));
       })
-      .catch(() => {
-        // Silent: update checks must never affect harness startup or usage.
-      });
+      .catch(() => {});
   }, 0).unref?.();
 }
 
@@ -122,53 +140,91 @@ export async function printTakomiUpdateStatus(currentVersion) {
   }
   if (result.updateAvailable) {
     console.log(pc.yellow(`Takomi ${result.latestVersion} is available (installed: ${currentVersion}).`));
-    console.log(pc.dim('Run: takomi upgrade'));
+    console.log(pc.dim('Run: takomi refresh'));
     return;
   }
   console.log(pc.green(`Takomi is up to date (${currentVersion}).`));
 }
 
-export function upgradeTakomiPackage() {
-  console.log(pc.cyan('Updating Takomi from npm...\n'));
+export function upgradeTakomiPackage({ packageManager, quiet = false } = {}) {
+  const pm = packageManager || detectPackageManager();
+  if (!quiet) console.log(pc.cyan(`Updating Takomi via ${pm}...\n`));
 
-  // Avoid `shell: true` here. Newer Node versions emit DEP0190 when args are
-  // passed alongside `shell: true`, because they are concatenated rather than
-  // escaped. On Windows, invoke the npm cmd shim through cmd.exe explicitly.
-  const result = process.platform === 'win32'
-    ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm.cmd', 'install', '-g', 'takomi@latest'], {
-        stdio: 'inherit',
-      })
-    : spawnSync('npm', ['install', '-g', 'takomi@latest'], {
-        stdio: 'inherit',
-      });
+  const args = pm === 'npm'
+    ? ['install', '-g', 'takomi@latest']
+    : ['add', '-g', 'takomi@latest'];
 
+  const result = runPackageManager(pm, args, { inherit: !quiet });
   if (result.status === 0) {
-    console.log(pc.green('\nTakomi updated. Run `takomi --version` to confirm.'));
+    if (!quiet) console.log(pc.green('\nTakomi updated.'));
     return 0;
   }
-  console.log(pc.red('\nTakomi update failed. Try manually: npm install -g takomi@latest'));
+
+  const manualCmd = pm === 'npm' ? 'npm install -g takomi@latest' : `${pm} add -g takomi@latest`;
+  if (!quiet) console.log(pc.red(`\nTakomi update failed. Try manually: ${manualCmd}`));
   return result.status || 1;
 }
 
-export function runUpdatedTakomi(target, globalRoot) {
+function resolveGlobalNodeModulesRoot(pm) {
+  if (pm === 'bun') {
+    return path.join(process.env.BUN_INSTALL || path.join(os.homedir(), '.bun'), 'install', 'global', 'node_modules');
+  }
+  const rootArgs = pm === 'pnpm' ? ['root', '-g'] : ['root', '-g'];
+  const rootResult = runPackageManager(pm, rootArgs);
+  if (rootResult.status === 0 && rootResult.stdout?.trim()) {
+    return rootResult.stdout.trim();
+  }
+  return null;
+}
+
+export function runUpdatedTakomi(target, globalRoot, { packageManager, extraArgs = [], json = false } = {}) {
+  const pm = packageManager || detectPackageManager();
+  const reportError = (message) => {
+    if (json) console.log(JSON.stringify({ ok: false, target, error: message }, null, 2));
+    else console.error(pc.red(message));
+    return 1;
+  };
+
   if (!globalRoot) {
-    const rootResult = process.platform === 'win32'
-      ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm.cmd', 'root', '-g'], { encoding: 'utf8' })
-      : spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
-    if (rootResult.status !== 0 || !rootResult.stdout?.trim()) {
-      console.error(pc.red('Could not locate the updated global Takomi package. Run `takomi setup skills` after confirming the npm installation.'));
-      return 1;
+    globalRoot = resolveGlobalNodeModulesRoot(pm);
+    if (!globalRoot) {
+      return reportError(`Could not locate the updated global Takomi package (${pm}). Run \`takomi refresh --no-cli\` after confirming the installation.`);
     }
-    globalRoot = rootResult.stdout.trim();
   }
 
   const bin = path.join(globalRoot, 'takomi', 'bin', 'takomi.js');
-  if (!fs.existsSync(bin)) {
-    console.error(pc.red(`Updated Takomi CLI not found at ${bin}. Stopping before installing stale skills.`));
-    return 1;
+  let isFile = false;
+  try {
+    isFile = fs.statSync(bin).isFile();
+  } catch {}
+  if (!isFile) {
+    return reportError(`Updated Takomi CLI not found at ${bin}. Stopping before installing stale skills.`);
   }
 
-  const result = spawnSync(process.execPath, [bin, '__refresh-installed', target], { stdio: 'inherit' });
-  if (result.error) console.error(pc.red(`Could not start updated Takomi: ${result.error.message}`));
+  if (json) {
+    const result = spawnSync(process.execPath, [bin, '__refresh-installed', target, ...extraArgs], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    });
+    if (result.error) return reportError(`Could not start updated Takomi: ${result.error.message}`);
+    const out = (result.stdout || '').trim();
+    if (out) {
+      try {
+        JSON.parse(out);
+        process.stdout.write(result.stdout);
+        return result.status ?? 1;
+      } catch {
+        // Non-JSON child stdout (e.g. crash banner): fall through to structured JSON error.
+      }
+    }
+    if ((result.status ?? 1) !== 0) {
+      const detail = [result.stderr, out].filter(Boolean).join('\n').trim();
+      return reportError(detail || `Updated Takomi exited with status ${result.status ?? 1}.`);
+    }
+    return reportError('Updated Takomi did not produce JSON output.');
+  }
+
+  const result = spawnSync(process.execPath, [bin, '__refresh-installed', target, ...extraArgs], { stdio: 'inherit' });
+  if (result.error) return reportError(`Could not start updated Takomi: ${result.error.message}`);
   return result.status ?? 1;
 }
