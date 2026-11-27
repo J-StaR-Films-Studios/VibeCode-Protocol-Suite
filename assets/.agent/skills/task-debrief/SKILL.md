@@ -86,3 +86,5 @@ Save `debrief.md` in the same report directory with:
 - Link to `usage.md`, coverage summary, estimate-vs-invoice caveat, and unknowns
 
 In your chat reply, state where the report files live, the total *known logged* estimate, and any missing coverage. For an explicit interim audit, list unfinished or unverifiable items and state that the task is not verified complete.
+
+- **In T3 Code / Takomi Code:** when interactive inline rendering (`html_preview` + `html_render`) is available as a native MCP tool, also render a concise visual summary card (timing, child rounds, token/cost coverage, wins/friction, and next-time actions) inline in the UI alongside the saved markdown report. Do not embed raw prompt dumps or secrets.
