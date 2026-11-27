@@ -1,19 +1,19 @@
 # Lean Unified Skills Architecture
 
 ## Status
-Implemented: Multi-skill ecosystems consolidated into 13 atomic umbrella suites with router `SKILL.md` files; Core Essentials include 10 default skills; 10 standalone developer tools; canonical non-overlapping categories defined; test suite verified across all harnesses.
+Implemented: Multi-skill ecosystems consolidated into 14 atomic umbrella suites with router `SKILL.md` files; Core Essentials include 11 default skills (including the `delivery-loops` suite); standalone developer tools; canonical non-overlapping categories defined; test suite verified across all harnesses.
 
 ## Overview
 AI agent harnesses (Google Antigravity, Claude Code, OpenAI Codex, Pi, Cursor, Windsurf) scan top-level directories for `SKILL.md` frontmatter and inject all discovered descriptions into the system prompt. With 99+ flat skills installed, this created severe token bloat (10k–25k tokens per turn) and led harnesses like Antigravity to silently drop skills due to context limits.
 
 The Lean Unified Skills Architecture solves context saturation without sacrificing deep domain capabilities by combining:
 1. **Atomic Umbrella Suites**: Multi-skill frameworks live in self-contained directories where a single top-level `SKILL.md` acts as the router, while individual sub-skills are read on demand via relative paths (`view_file`).
-2. **10 Core Essentials**: The default set for development, PR follow-up, and writing. Private HTML pages are in the optional `tailscale` suite.
+2. **11 Core Essentials**: The default set for development, autonomous delivery and review loops, PR follow-up, and writing. Private HTML pages are in the optional `tailscale` suite.
 3. **Canonical Non-Overlapping Categories**: Clean pack-based installation and browsing.
 
 ---
 
-## The 10 Core Essentials
+## The 11 Core Essentials
 
 Always active by default, providing universal baseline development intelligence:
 
@@ -28,16 +28,24 @@ Always active by default, providing universal baseline development intelligence:
 | `avoid-feature-creep` | Use when planning features, reviewing scope, or building MVPs to prevent over-engineering, unnecessary abstractions, and unrequested scope expansion. | J StaR Films |
 | `git-commit-generation` | Use when generating clear, conventional git commit messages based on staged changes or recent repository diffs. | Kilo Code / J StaR Films |
 | `unslop` | Use when writing text to remove filler and AI tells. | poteto / J StaR Films |
-| `babysit-pr` | Use when the user wants to babysit a PR, monitor feedback and checks, or track readiness. | J StaR Films |
+| `babysit-pr` | Use when the user wants to babysit, monitor, or watch a PR through CI checks and review comments, address confirmed findings, or track PR readiness. | J StaR Films / Theo Browne |
+| `delivery-loops` | Use when the user explicitly requests "full send", "full stop", "sol loop", or "council" for unattended end-to-end PR delivery, iterative cross-model code review loops, or three-provider review panels. | Theo Browne / J StaR Films |
 
 ---
 
-## The 13 Atomic Umbrella Suites
+## The 14 Atomic Umbrella Suites
 
 Each suite is installed as a complete atomic directory. Standard harnesses discover exactly 1 top-level skill in their system prompt. When invoked, the agent reads the specific sub-skill needed.
 
 ```
 📁 assets/.agent/skills/
+├── 🔷 delivery-loops/                  (4 sub-skills, Core Essential)
+│   ├── SKILL.md                       (Router for full-send, full-stop, sol-loop, council)
+│   ├── full-send/SKILL.md
+│   ├── full-stop/SKILL.md
+│   ├── sol-loop/SKILL.md
+│   └── council/SKILL.md
+│
 ├── 🔷 tailscale/                       (2 sub-skills)
 │   ├── SKILL.md                       (Router for private HTML pages and app serving)
 │   ├── html-private-pages/SKILL.md
@@ -105,14 +113,17 @@ Each suite is installed as a complete atomic directory. Standard harnesses disco
 │   ├── monorepo-management/SKILL.md
 │   └── shared-resend-portfolio/SKILL.md (Shared Resend setup, scoped keys, and routing)
 │
-├── 🔷 git-github-tools/               (6 sub-skills)
+├── 🔷 git-github-tools/               (9 sub-skills)
 │   ├── SKILL.md                       (Router + Directory)
-│   ├── branch-review/SKILL.md         (Read-only local branch & diff review loop)
+│   ├── file-pr/SKILL.md               (Concise, problem-first PR authoring)
+│   ├── leaving-pr-comments/SKILL.md   (Attributed GitHub PR replies and thread resolution)
+│   ├── takeover/SKILL.md              (Finish existing PRs, branches, WIP, or agent threads)
+│   ├── modernize/SKILL.md             (Evaluate stale PRs and update without losing intent)
+│   ├── branch-review/SKILL.md         (Standalone read-only local branch & diff review prompt)
 │   ├── resolving-merge-conflicts/SKILL.md
 │   ├── issue-pr-triage/SKILL.md       (Triage state machine & AGENT-BRIEF.md)
 │   ├── git-worktree/SKILL.md
-│   ├── github-ops/SKILL.md
-│   └── pr-comment-fix/SKILL.md
+│   └── git-environments/SKILL.md
 │
 ├── 🔷 frontend-ui/                    (12 sub-skills)
 │   ├── SKILL.md                       (Router + Directory)
@@ -231,7 +242,7 @@ Specialized tools that remain standalone at the top level:
 
 | Category ID | Title | Contained Top-Level Packages & Skills |
 |---|---|---|
-| `core` | Core / Recommended | `takomi`, `grill-me`, `code-review`, `sync-docs`, `security-audit`, `agent-recovery`, `avoid-feature-creep`, `git-commit-generation`, `unslop`, `babysit-pr` |
+| `core` | Core / Recommended | `takomi`, `grill-me`, `code-review`, `sync-docs`, `security-audit`, `agent-recovery`, `avoid-feature-creep`, `git-commit-generation`, `unslop`, `babysit-pr`, `delivery-loops` |
 | `code-intelligence` | Code Intelligence & Comprehension | `code-intelligence` |
 | `principles` | Engineering Principles | `engineering-principles` |
 | `dev-workflows` | Developer / Frameworks | `web-dev-standards`, `tailscale`, `ai-sdk`, `git-github-tools`, `context7`, `cos`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode` |

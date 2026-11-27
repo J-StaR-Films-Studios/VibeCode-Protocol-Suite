@@ -49,11 +49,13 @@ try {
     'git-commit-generation',
     'unslop',
     'babysit-pr',
+    'delivery-loops',
   ]);
   assert.equal(core.includes('context7'), false, 'context7 must not be core');
   assert.equal(core.includes('spawn-task'), false, 'spawn-task must not be core');
   assert.equal(catalog.getSkillCategory('unslop'), 'core', 'unslop must use the core category');
   assert.equal(catalog.getSkillCategory('babysit-pr'), 'core', 'Babysit PR must use the core category');
+  assert.equal(catalog.getSkillCategory('delivery-loops'), 'core', 'delivery-loops suite must use the core category');
   assert.equal(catalog.getSkillCategory('cos'), 'dev-workflows', 'COS must be an optional CLI skill');
   assert.equal(catalog.getSkillCategory('task-debrief'), 'agent-engineering', 'task debrief must be optional');
   assert.equal(core.includes('cos') || core.includes('task-debrief'), false, 'new standalone skills must not enter Core');
@@ -128,6 +130,20 @@ try {
   assert.equal(await fs.pathExists(path.join(skillPath('unslop-gpt-ui'), 'SKILL.md')), true, 'standalone unslop-gpt-ui skill should be bundled');
   assert.equal(await fs.pathExists(path.join(skillPath('frontend-ui'), 'unslop-gpt-ui')), false, 'duplicate nested unslop-gpt-ui subskill must not remain under frontend-ui');
   assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'branch-review', 'SKILL.md')), true, 'git-github-tools suite should include local branch-review skill');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'file-pr', 'SKILL.md')), true, 'git-github-tools suite should include file-pr skill');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'leaving-pr-comments', 'SKILL.md')), true, 'git-github-tools suite should include leaving-pr-comments skill');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'modernize', 'SKILL.md')), true, 'git-github-tools suite should include modernize skill');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'takeover', 'SKILL.md')), true, 'git-github-tools suite should include takeover skill');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'pr-comment-fix')), false, 'retired pr-comment-fix must not remain bundled');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'github-ops')), false, 'retired github-ops must not remain bundled');
+  assert.equal(await fs.pathExists(path.join(skillPath('babysit-pr'), 'scripts', 'pr-wait')), true, 'babysit-pr should bundle cross-platform pr-wait script');
+  assert.equal(await fs.pathExists(path.join(skillPath('babysit-pr'), 'LICENSE-TSTACK')), true, 'babysit-pr should ship upstream MIT notice');
+  assert.equal(await fs.pathExists(path.join(skillPath('delivery-loops'), 'LICENSE-TSTACK')), true, 'delivery-loops should ship upstream MIT notice');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'LICENSE-TSTACK')), true, 'git-github-tools should ship upstream MIT notice');
+  assert.equal(await fs.pathExists(path.join(skillPath('delivery-loops'), 'full-send', 'SKILL.md')), true, 'delivery-loops should bundle full-send');
+  assert.equal(await fs.pathExists(path.join(skillPath('delivery-loops'), 'full-stop', 'SKILL.md')), true, 'delivery-loops should bundle full-stop');
+  assert.equal(await fs.pathExists(path.join(skillPath('delivery-loops'), 'sol-loop', 'SKILL.md')), true, 'delivery-loops should bundle sol-loop');
+  assert.equal(await fs.pathExists(path.join(skillPath('delivery-loops'), 'council', 'SKILL.md')), true, 'delivery-loops should bundle council');
   assert.equal(await fs.pathExists(path.join(skillPath('task-debrief'), 'scripts', 'collect.cjs')), true, 'task debrief should include its collector');
   assert.equal(await fs.pathExists(path.join(skillPath('ai-media'), 'video-editor', 'scripts', 'transcribe_groq.py')), true, 'video-editor should retain its transcription helper');
   assert.equal(await fs.pathExists(path.join(skillPath('ai-media'), 'resolve-video-editing')), false, 'media suite should not install the obsolete editing folder');

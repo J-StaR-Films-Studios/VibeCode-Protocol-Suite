@@ -50,6 +50,7 @@ fs.writeFileSync(process.env.TAKOMI_TEST_REFRESH_RECORD, JSON.stringify({
   assert.match(continuation.stdout, /Takomi Skills Install/);
   assert.doesNotMatch(continuation.stdout, /Updating Takomi from npm/);
   assert.equal(await fs.pathExists(path.join(dir, 'skills', 'babysit-pr', 'SKILL.md')), true);
+  assert.equal(await fs.pathExists(path.join(dir, 'skills', 'delivery-loops', 'SKILL.md')), true);
 
   await fs.remove(path.join(packageRoot, 'bin', 'takomi.js'));
   const originalError = console.error;

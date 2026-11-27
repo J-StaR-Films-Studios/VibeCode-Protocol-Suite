@@ -176,7 +176,7 @@ Think of skills as specialized team members you can summon on demand. Takomi shi
 takomi                 grill-me               sync-docs
 code-review            security-audit         avoid-feature-creep
 agent-recovery         git-commit-generation  unslop
-babysit-pr             html-private-pages
+babysit-pr             delivery-loops
 ```
 
 ### Install More Skills
@@ -200,7 +200,7 @@ npx -y skills add https://github.com/JStaRFilms/VibeCode-Protocol-Suite
 
 **Engineering Principles** - `engineering-principles` (21 foundational discipline principles: `boundary-discipline`, `build-the-lever`, `model-the-domain`, `type-system-discipline`, `guard-the-context-window`, `prove-it-works`, `subtract-before-you-add`, and more)
 
-**Developer / Frameworks** - `web-dev-standards` (`nextjs-standards`, `typescript-standards`, `test-driven-development`, `codebase-design`, `interactive-wizard`, `monorepo-management`, `upgrading-expo`, `shared-resend-portfolio`), `ai-sdk`, `git-github-tools` (`github-ops`, `git-worktree`, `git-environments`, `issue-pr-triage`, `pr-comment-fix`, `resolving-merge-conflicts`), `context7`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode`
+**Developer / Frameworks** - `web-dev-standards` (`nextjs-standards`, `typescript-standards`, `test-driven-development`, `codebase-design`, `interactive-wizard`, `monorepo-management`, `upgrading-expo`, `shared-resend-portfolio`), `tailscale` (`html-private-pages`, `tailscale-app-serve`), `ai-sdk`, `git-github-tools` (`file-pr`, `leaving-pr-comments`, `takeover`, `modernize`, `branch-review`, `resolving-merge-conflicts`, `issue-pr-triage`, `git-worktree`, `git-environments`), `context7`, `cos`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode`
 
 **Security & Web Audits** - `security-audit`, `audit-website`
 
@@ -364,7 +364,7 @@ Takomi-original skills, workflows, and runtime extensions — including `21st-de
 | **[pi-markdown-preview](https://github.com/omaclaren/pi-markdown-preview)** by omaclaren | Markdown/LaTeX previews (optional Pi pack) |
 | **[context-mode](https://github.com/mksglu/context-mode)** by Mert Koseoğlu | External context-window project (not bundled) |
 | **[kilocode](https://github.com/Kilo-Org/kilocode)** by Kilo-Org | Git commit generation |
-| **[pr-comment-fix](https://gist.github.com/GSonofNun/35c67304c35dac7d6b43308b5371f671)** | PR review comment automation |
+| **[tstack](https://github.com/t3dotgg/tstack)** by Theo Browne | Delivery loops (`full-send`, `full-stop`, `sol-loop`, `council`), PR workflows (`file-pr`, `leaving-pr-comments`, `modernize`, `takeover`), and `babysit-pr` watcher patterns |
 
 </details>
 

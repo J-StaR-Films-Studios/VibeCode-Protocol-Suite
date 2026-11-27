@@ -1,48 +1,85 @@
 ---
 name: babysit-pr
-description: Use when the user wants to babysit a PR, monitor its checks and review comments, address confirmed findings, or track PR readiness.
-metadata:
-  author: J StaR Films
-  coauthored: J StaR Films / Takomi
-  version: 1.3.0
+description: Use when the user wants to babysit, monitor, or watch a PR through CI checks and review comments, address confirmed findings, or track PR readiness.
+author: J StaR Films / Theo Browne (t3dotgg/tstack)
+coauthored: J StaR Films / Takomi
+version: 2.0.0
 ---
 
 # Babysit PR
 
-This skill works on its own. When available, use the [GitHub operations](../git-github-tools/github-ops/SKILL.md), [PR-comment-fix](../git-github-tools/pr-comment-fix/SKILL.md), or [worktree](../git-github-tools/git-worktree/SKILL.md) skills for their respective operations; follow this skill's narrower triage rules if they disagree. Use the user's "leaving PR comment" skill for comments posted on their behalf when available. Otherwise, write a brief, specific reply stating the finding and its disposition, then post it to the matching thread. For a requested private HTML PR report or plan, use [html-private-pages](../tailscale/html-private-pages/SKILL.md) when available; otherwise ask whether a Markdown report is acceptable.
+Monitor a pull request through CI, review bots, and human feedback, fix real in-scope findings, and report readiness clearly.
 
-Do not merge, deploy, migrate, rebase, or mutate production without explicit authorization.
+This skill works on its own. When available, pair it with [`leaving-pr-comments`](../git-github-tools/leaving-pr-comments/SKILL.md) for replies posted on the user's behalf, [`file-pr`](../git-github-tools/file-pr/SKILL.md) for creating or updating PR descriptions, [`modernize`](../git-github-tools/modernize/SKILL.md) for stale PR evaluation, and [`git-worktree`](../git-github-tools/git-worktree/SKILL.md) when checkout isolation is needed. For a requested private HTML PR report, use [`html-private-pages`](../tailscale/html-private-pages/SKILL.md) when available; otherwise ask whether Markdown is acceptable.
 
-## Work without companion skills
+Do not merge, deploy, migrate, or mutate production without explicit authorization. If merging to the default branch triggers a production deploy, treat that as part of the permission check.
 
-Use the harness's GitHub tools or `gh` to inspect the PR. With `gh`, check `gh auth status`, then use `gh pr view <number> --json number,url,baseRefName,headRefName,headRefOid,isDraft,mergeable,reviews,comments,statusCheckRollup` and `gh pr checks <number>` for PR state. Fetch review threads and replies through GitHub's API, including later pages when results are paginated; issue comments and check results are separate channels. If GitHub access is unavailable, stop and report what you could not verify.
+## Waiting and watchers
 
-Before edits, check `git status --short`, the current branch, and the remote PR head. Work on the PR branch without overwriting another person's changes; use a worktree only when isolation is needed. If they differ, establish the right branch and preserve existing work before editing. Post replies to the matching review thread through the available GitHub tool or API, then resolve only threads this skill says to resolve. A top-level PR comment is not a substitute for a thread reply.
+Never write a custom watcher, polling loop, or `sleep` loop. Use one watcher per PR: `watch_pull_request` in T3 Code / Takomi Code, or [`scripts/pr-wait`](scripts/pr-wait) everywhere else. Never run both on the same PR because every watcher on a GitHub account shares one rate limit.
+
+### In T3 Code / Takomi Code: `watch_pull_request`
+
+Handle existing checks and comments first. Then call `watch_pull_request` and end your turn. T3 Code / Takomi Code wakes you when a check fails, required checks pass, someone comments or reviews, or the branch conflicts.
+
+- **Only the owning thread watches the PR.** Delegated child tasks (reviewers, Sol rounds, any `delegate_task` child) never call `watch_pull_request`. Do not watch PRs you are not working on.
+- **A wake is news, not a merge decision.** Check the live head and merge gate yourself.
+- **Unwatch before handoff or a question.** A watched thread stays active and out of the user's inbox. Call `unwatch_pull_request` before stopping as ready, blocked, or waiting on the user. A merge or close ends the watch automatically.
+- **Handle rate-limit stops cleanly.** "Stopped watching, could not read it" usually means GitHub's GraphQL quota is exhausted. Run `gh api rate_limit --jq .resources.graphql` before watching again. If `remaining` is near 0, wait for `reset` with one background command, then resume. Never retry in a tight loop.
+
+### Outside T3 Code / Takomi Code: `scripts/pr-wait`
+
+Run `python3 <abs-path-to-skill>/scripts/pr-wait` (or `python` on Windows):
+
+```bash
+python <skill-dir>/scripts/pr-wait <pr> [--repo owner/name] [--until ready|green|any-change]
+```
+
+It prints one line per real event and exits `0` when the `--until` condition is met or the PR merges, `1` when action is needed (failed required check, conflict, unresolved threads, closed PR, `BEHIND`), and `2` on bad input or an existing watcher lock.
+
+- `ready` (default): required checks green, Greptile or Macroscope reviewed the head, and no unresolved threads.
+- `green`: required checks green only. Use when the repo does not run Greptile or Macroscope.
+- `any-change`: exit on the first event.
+
+Start `pr-wait` again after each push, after handling exit `1`, and after a resume. It persists state so events between restarts are not lost. If it reports another PID already watches the PR, do not start a second one.
+
+With either watcher, end your turn silently when an event needs no action. Never post or say "still waiting".
+
+## GitHub access and rate limits
+
+Use the runtime's PR tools when available; otherwise use `gh`. Check `gh auth status`, then inspect PR state with `gh pr view <number> --json number,url,baseRefName,headRefName,headRefOid,isDraft,mergeable,mergeStateStatus,reviews,comments,statusCheckRollup` and `gh pr checks <number>`. Fetch review threads and replies via GraphQL with pagination when needed; issue comments, review threads, and check runs are separate channels.
+
+`gh pr create`, `gh pr view`, and `gh pr checks` spend GraphQL quota. When GraphQL is exhausted, fall back to REST, which has a separate limit:
+
+- PR details: `gh api repos/<owner>/<repo>/pulls/<n>`
+- Check runs: `gh api repos/<owner>/<repo>/commits/<sha>/check-runs`
+
+If GitHub access is unavailable, stop and report what you could not verify.
 
 ## Establish the PR state
 
 Record:
 
-- PR number and URL
-- Base branch
-- Head branch and commit
-- Draft or open state
-- Mergeability
-- Required checks
-- Vercel application checks
-- Submitted reviews
-- Inline comments
-- Issue comments
-- Thread replies
-- Unresolved threads
+- PR number and URL, base branch, head branch, and exact head SHA
+- Draft or open state, mergeability, and `mergeStateStatus`
+- Required checks vs advisory bot checks vs deploy previews
+- Submitted reviews, inline review threads, issue comments, and unresolved thread count
 
-Confirm which commit each reviewer inspected. Distinguish required repository checks from advisory bot checks, comment integrations, and Vercel application checks. Do not treat an old result as a check on the current head.
+Confirm which commit each reviewer and check inspected. Never treat an older check run or review as valid for the current head.
 
-## Monitor and triage
+Before editing, check `git status --short`, the current branch, and the remote PR head. Work on the PR branch without overwriting another person's or agent's changes; use a worktree when isolation is needed.
 
-Use a harness PR-monitoring tool when available; otherwise poll GitHub for new checks, reviews, inline and issue comments, and thread replies during the requested monitoring window. If continuous monitoring is unavailable, report when you last checked. Record the latest push and head commit. Triage new comments and checks since that push against the current source; discard stale check results from earlier heads. Recheck required checks after each push. Track older unresolved threads so existing blockers are not lost, but leave resolved historical feedback alone.
+## Triage and fix findings
 
-Gather every review channel before editing. Confirm which commit each reviewer inspected. Verify every bot finding against the current source before changing code. Give each relevant root comment one status:
+Act only on checks and comments relevant to the current head, while tracking older unresolved threads so real blockers are not dropped. Leave resolved historical threads alone.
+
+Verify every bot finding against the current source before changing code:
+
+- If the repo has `.macroscope/check-run-agents/*.md`, read those rules before replying to a Macroscope finding.
+- CodeRabbit is advisory. Fix genuine bugs it catches, but never wait for it or hold a merge for it.
+- Distinguish real CI failures from infrastructure flakes.
+
+Give each relevant root comment one status:
 
 - Confirmed blocker
 - Confirmed non-blocking defect
@@ -52,123 +89,113 @@ Gather every review channel before editing. Confirm which commit each reviewer i
 - Out of scope
 - Needs user decision
 
-A review comment is a recommendation, not an automatic task. While babysitting the PR, keep working through confirmed, necessary in-scope failures: regressions, correctness or security defects, data-loss or tenant-isolation risks, explicit requirement violations, and required checks broken by this PR. Diagnose first, make the narrowest fix, push to the PR branch, and recheck the latest head and affected tests and checks. If a fix requires an unapproved design choice, expanded scope, or risky external action, ask the user rather than guessing or calling the PR ready.
+A review comment is a recommendation, not an automatic task. Fix confirmed, necessary in-scope failures: regressions, correctness or security defects, data-loss or tenant-isolation risks, explicit requirement violations, and required checks broken by this PR. Diagnose first, make the narrowest fix, verify it locally, push, and recheck on the new head.
 
-If a finding is worthwhile but unnecessary for this PR and leaving it will not cause a major regression, search for an existing issue. Unless the user says otherwise, create one concise, redacted issue with the impact, evidence or reproduction, and a link to the PR or review comment; do not expand the PR to address it. Do not file style nits, speculation, duplicates, or false positives. If issue creation is unavailable, report the deferred finding and why.
+Keep the PR at the size the goal requires. Review loops tend to bloat diffs one small request at a time. Prefer fixes that delete or narrow code. Decline unnecessary tests, speculative guards, extra compatibility shims, and style nits with a written reason.
 
-## Limit review rounds
+If a finding is genuinely worthwhile but non-blocking and out of scope for this PR, search for an existing issue. Unless the user says otherwise, file one concise, redacted issue with impact, evidence, and a link to the PR comment instead of expanding the PR. Do not file style nits, duplicates, or false positives.
 
-The default process is:
+If a fix requires an unapproved design choice, expanded scope, or risky external action, stop and ask the user.
+
+## Review round discipline
+
+Default review rhythm:
 
 1. One implementation pass
 2. One consolidated review pass
 3. One consolidated correction pass
-4. One final review
+4. One final verification pass
 
-Do not keep asking reviewers for criticism until none remains.
+Do not keep soliciting broad criticism until none remains. Continue past the default only for confirmed in-scope blockers or failing required checks.
 
-These rounds are a default, not a stop condition for confirmed, necessary in-scope failures. If one appears after the final review, classify it, fix it, rerun affected checks, and obtain a focused review of the correction. Continue until blockers and required checks are resolved or a user decision is needed. Do not keep soliciting broad criticism or fixing optional suggestions; defer worthwhile non-blocking work to issues. Never merge or deploy without separate authorization.
+## Reply to and resolve threads
 
-## Reply to review feedback
+Post replies to the matching review thread, never as a top-level PR comment substitute. Use [`leaving-pr-comments`](../git-github-tools/leaving-pr-comments/SKILL.md) for every reply posted on the user's behalf.
 
-Reply to new actionable review comments and older unresolved threads that need a disposition. For bot feedback that is not worth addressing, explain why in writing and resolve the thread once addressed. Do not post filler replies to acknowledgements, praise, or already resolved historical threads.
-
-Reply with one clear disposition:
+Give one clear disposition:
 
 - Fixed in `<commit>` and how
 - Already handled in `<commit>`
-- Rejected with framework-specific reasoning
-- Deferred as non-blocking and safe to leave out of this PR, with an issue link or a stated reason one could not be filed
+- Rejected with concrete code or framework reasoning
+- Deferred as non-blocking, with an issue link or reason one could not be filed
 - Waiting for user decision
 
-Before resolving a thread, confirm its finding has been addressed or explained in a reply. Leave threads awaiting a user decision open. Report unanswered and unresolved counts.
+Confirm the reply posted before resolving the thread. Leave threads awaiting a user decision open. Skip filler replies on praise or acknowledgements.
 
-## Keep the PR current
+When using `gh` directly outside T3 Code / Takomi Code:
 
-Watch for changes to the PR's base branch while monitoring. If integration is needed, report it and request authorization for a merge-commit update; this project's branches are not rebased. If an overlapping PR makes this one obsolete, stop monitoring, report it to the user, and ask before closing the PR unless closure was explicitly authorized.
+```bash
+# Reply to a review thread
+gh api graphql -f query='
+  mutation($threadId: ID!, $body: String!) {
+    addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
+      comment { id url }
+    }
+  }
+' -f threadId='<thread-id>' -f body='<reply>'
 
-## Commit safely
-
-- Stage exact files or owned hunks.
-- Inspect the staged diff before every commit.
-- Never include another agent's work.
-- Never amend pushed history.
-- Do not rebase this project's branches.
-- Preserve merge-commit integration.
-
-## Vercel preview policy
-
-Use two intentional preview rounds.
-
-### Initial preview
-
-Opening the PR or pushing its initial implementation should trigger the first Vercel previews. Confirm the actual application checks, not only `Vercel Preview Comments`.
-
-### Intermediate commits
-
-After the initial previews pass, add `[skip vercel]` to intermediate review commits when conserving preview quota. Do not use the marker if the change needs an immediate preview to diagnose a build failure.
-
-### Final preview
-
-After implementation and review settle, push one empty commit without the skip marker:
-
-```text
-chore: run final Vercel preview
+# Resolve the thread after confirming the reply succeeded
+gh api graphql -f query='
+  mutation($threadId: ID!) {
+    resolvePullRequestReviewThread(input: {threadId: $threadId}) {
+      thread { isResolved }
+    }
+  }
+' -f threadId='<thread-id>'
 ```
 
-Wait for every required Vercel project. Verify that:
+## Branch currency, commits, and merge policy
 
-- The preview commit equals the PR head.
-- Every required application reports success.
-- No required check is blank, skipped, pending, failed, or stale.
-- Relevant preview routes open when runtime testing is possible.
+Watch for changes to the base branch while monitoring. `pr-wait` reports when new base commits touch PR files and when the PR becomes `BEHIND` or `DIRTY`. `watch_pull_request` reports conflicts only, so check for `BEHIND` yourself before calling the PR ready.
 
-Do not call the PR preview-ready based only on local builds.
+Follow the repository's documented Git and merge policy (`AGENTS.md`, GitHub allowed merge methods, and recent merged PRs):
 
-## Report readiness separately
+- Never stage broadly (`git add .` / `git add -A`) or include another agent's work; inspect staged diffs before committing.
+- Never amend pushed history or force-push on repos that forbid rebasing. On no-rebase repos, use merge commits to integrate base updates (and request authorization if integration was not authorized).
+- On repos that use rebase workflows, update rebased branches only with `--force-with-lease` against the previously observed remote head when rebasing is authorized.
+- If an overlapping PR makes this one obsolete, stop monitoring, report it, and ask before closing unless closure was authorized.
 
-Use these exact distinctions:
+Right before an authorized merge, run `git fetch` and recheck the live PR. Never merge when `BEHIND` or `DIRTY`, or when base commits landed since the last green run touch this PR's files. Update the branch, push, and wait for green again. Pass the verified live head SHA (`expectedHeadSha`) to the merge tool when supported.
 
-- Code-ready means focused tests and typechecks passed.
-- Review-ready means confirmed blockers are fixed and relevant review feedback has a disposition.
-- Preview-ready means final Vercel builds passed on the settled head.
-- Runtime-ready means affected applications worked together against the correct backend.
-- Release-ready means deployment order, migrations, authorization, and production checks are settled.
+## Conditional platform guidance
 
-Never collapse these into a vague claim that the PR is ready.
+Apply these sections only when the repository actually uses these platforms. Do not force them on projects that do not.
 
-## Backend and frontend rollout
+### When the repo uses Vercel previews
+
+- Confirm real Vercel application checks on the current PR head, not only `Vercel Preview Comments`.
+- Do not call a Vercel app preview-ready based only on local builds; verify required preview checks passed on the settled head and open relevant routes when runtime testing is possible.
+- If the repo documents a `[skip vercel]` policy for intermediate commits, follow it and push a final non-skipped commit when settled. If the repo does not use `[skip vercel]` and review iterations are burning preview builds, do not add it unasked; mention it as an optional tip in your completion report.
+
+### When the repo uses Convex with frontend apps
 
 If a PR changes Convex contracts and frontend callers:
 
 1. Confirm rolling compatibility.
-2. Deploy Convex schema and functions first.
-3. Verify backend registration.
-4. Deploy frontend applications.
-5. Run read-only production verification.
+2. Sequence deployment so Convex schema and functions deploy and register before frontend apps.
+3. Verify read-only production behavior after authorized rollout.
+4. If merging the default branch auto-deploys frontend apps, flag that ordering before merging.
 
-If merging the default branch automatically deploys Vercel, pause or sequence deployment so frontend code does not outrun the backend.
+## Report readiness separately
 
-## Merge policy
+Use these exact distinctions instead of a vague "PR is ready" claim:
 
-For this project:
-
-- Never rebase.
-- Do not squash unless explicitly requested.
-- Use `Create a merge commit`.
-- Never merge without explicit user authorization.
-- Merge authorization does not authorize deployment or migration.
+- **Code-ready**: focused tests, lint, and typechecks passed locally.
+- **Review-ready**: confirmed blockers are fixed and relevant review feedback has a disposition.
+- **Preview-ready**: required preview builds passed on the settled head (when applicable).
+- **Runtime-ready**: affected applications worked together against the real backend or runtime path.
+- **Release-ready**: deployment order, migrations, authorization, and production checks are settled.
 
 ## Completion report
 
-At the end of the monitoring window or handoff, give a concrete account of the work and its outcome:
+At the end of monitoring or handoff, report:
 
-- PR link, base and current head commit, and whether it is open, blocked, or merged
-- Confirmed errors fixed, the commits and changes that fixed them, and any remaining blockers
-- Tests and builds actually run, with results; checks passed on the current head and any failed, blank, stale, skipped, or pending checks
-- Comment dispositions, unanswered comments, and unresolved thread counts
-- Links to deferred issues and any findings not filed, with the reason
-- Final Vercel preview and runtime E2E status, using the separate readiness labels above
-- Merge, deployment, or migration actions taken, approvals still needed, and real remaining risks
+- PR link, base and current head commit, and open, blocked, or merged status
+- Confirmed findings fixed (with commits) and any remaining blockers
+- Checks and tests actually run and their status on the current head (calling out failed, blank, stale, skipped, or pending checks)
+- Comment dispositions, unanswered comments, and unresolved thread count
+- Deferred issue links (or why an issue was not filed)
+- Readiness using the separate labels above, plus any optional workflow tips (such as `[skip vercel]` if relevant)
+- Merge, deploy, or migration actions taken, approvals still needed, and remaining risks
 
-Do not claim a check passed or a release completed unless it was verified.
+Never claim a check passed or a release completed unless you verified it directly.

@@ -9,6 +9,7 @@ export const CORE_SKILLS = [
   'git-commit-generation',
   'unslop',
   'babysit-pr',
+  'delivery-loops',
 ];
 
 export const SKILL_CATEGORIES = [
