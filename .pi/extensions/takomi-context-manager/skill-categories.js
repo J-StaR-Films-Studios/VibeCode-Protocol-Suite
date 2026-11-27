@@ -74,6 +74,7 @@ export const SKILL_CATEGORIES = [
     description: 'Unified frontend design, UI/UX, prototyping, components, and testing suite.',
     skills: [
       'frontend-ui',
+      'unslop-gpt-ui',
     ],
   },
   {

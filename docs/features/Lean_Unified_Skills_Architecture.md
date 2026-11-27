@@ -103,17 +103,18 @@ Each suite is installed as a complete atomic directory. Standard harnesses disco
 │   ├── nextjs-standards/SKILL.md
 │   ├── upgrading-expo/SKILL.md
 │   ├── monorepo-management/SKILL.md
-│   └── shared-resend-portfolio/SKILL.md (Includes J StaR's company policy)
+│   └── shared-resend-portfolio/SKILL.md (Shared Resend setup, scoped keys, and routing)
 │
-├── 🔷 git-github-tools/               (5 sub-skills)
+├── 🔷 git-github-tools/               (6 sub-skills)
 │   ├── SKILL.md                       (Router + Directory)
+│   ├── branch-review/SKILL.md         (Read-only local branch & diff review loop)
 │   ├── resolving-merge-conflicts/SKILL.md
 │   ├── issue-pr-triage/SKILL.md       (Triage state machine & AGENT-BRIEF.md)
 │   ├── git-worktree/SKILL.md
 │   ├── github-ops/SKILL.md
 │   └── pr-comment-fix/SKILL.md
 │
-├── 🔷 frontend-ui/                    (13 sub-skills)
+├── 🔷 frontend-ui/                    (12 sub-skills)
 │   ├── SKILL.md                       (Router + Directory)
 │   ├── prototyping-variants/SKILL.md  (Logic simulator demo & UI switch bar)
 │   ├── story-engineer/SKILL.md
@@ -126,8 +127,7 @@ Each suite is installed as a complete atomic directory. Standard harnesses disco
 │   ├── component-analysis/SKILL.md
 │   ├── figma/SKILL.md
 │   ├── stitch/SKILL.md
-│   ├── webapp-testing/SKILL.md
-│   └── unslop-gpt-ui/SKILL.md
+│   └── webapp-testing/SKILL.md
 │
 ├── 🔷 office-docs/                    (6 sub-skills)
 │   ├── SKILL.md                       (Router + Directory)
@@ -223,6 +223,7 @@ Specialized tools that remain standalone at the top level:
 - `algorithmic-art` (Generative art with p5.js)
 - `cos` (CreativeOS CLI project and storage operations)
 - `task-debrief` (On-demand private task and usage audit)
+- `unslop-gpt-ui` (Audit visible UI copy against actual states, user needs, and supported claims)
 
 ---
 
@@ -230,12 +231,12 @@ Specialized tools that remain standalone at the top level:
 
 | Category ID | Title | Contained Top-Level Packages & Skills |
 |---|---|---|
-| `core` | Core / Recommended | `takomi`, `grill-me`, `code-review`, `sync-docs`, `security-audit`, `agent-recovery`, `avoid-feature-creep`, `git-commit-generation` |
+| `core` | Core / Recommended | `takomi`, `grill-me`, `code-review`, `sync-docs`, `security-audit`, `agent-recovery`, `avoid-feature-creep`, `git-commit-generation`, `unslop`, `babysit-pr` |
 | `code-intelligence` | Code Intelligence & Comprehension | `code-intelligence` |
 | `principles` | Engineering Principles | `engineering-principles` |
-| `dev-workflows` | Developer / Frameworks | `web-dev-standards`, `ai-sdk`, `git-github-tools`, `context7`, `cos`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode` |
+| `dev-workflows` | Developer / Frameworks | `web-dev-standards`, `tailscale`, `ai-sdk`, `git-github-tools`, `context7`, `cos`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode` |
 | `security` | Security & Web Audits | `security-audit`, `audit-website` |
-| `frontend` | Frontend / UI | `frontend-ui` |
+| `frontend` | Frontend / UI | `frontend-ui`, `unslop-gpt-ui` |
 | `convex` | Convex Suite | `convex` |
 | `video-motion` | Video / Motion / Art | `hyperframes`, `remotion`, `zack-d-films-production-suite`, `algorithmic-art` |
 | `ai-media` | AI Media / Content Creation | `ai-media` |

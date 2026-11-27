@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'retrospective-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'task-debrief-test-'));
 const at = offset => new Date(Date.parse('2026-01-01T00:00:00Z') + offset * 1000).toISOString();
 const usage = (input, cost) => ({ input, output: 2, cacheRead: 10, cacheWrite: 0, reasoning: 1, totalTokens: input + 12, cost: cost === null ? undefined : { total: cost } });
 const header = (id, time) => ({ type: 'session', id, timestamp: at(time), cwd: '/fixture' });

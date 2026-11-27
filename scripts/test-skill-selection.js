@@ -62,6 +62,8 @@ try {
   assert.equal(await fs.pathExists(path.join(process.cwd(), 'assets', '.agent', 'skills', 'tailscale', 'html-private-pages', 'SKILL.md')), true);
   assert.equal(await fs.pathExists(path.join(process.cwd(), 'assets', '.agent', 'skills', 'tailscale', 'tailscale-app-serve', 'SKILL.md')), true);
   assert.equal(catalog.getSkillCategory('frontend-ui'), 'frontend', 'catalog taxonomy must expose the installer category');
+  assert.equal(catalog.getSkillCategory('unslop-gpt-ui'), 'frontend', 'unslop-gpt-ui must be a standalone skill in the frontend category');
+  assert.equal(core.includes('unslop-gpt-ui'), false, 'unslop-gpt-ui must not enter Core');
   assert.equal(catalog.getSkillCategory('web-dev-standards'), 'dev-workflows', 'standards must use the dev-workflows category');
   assert.equal(catalog.getSkillCategory('hyperframes'), 'video-motion', 'hyperframes must use the video-motion category');
   assert.equal(catalog.getSkillCategory('office-docs'), 'office-docs', 'office-docs must use the office-docs category');
@@ -123,7 +125,9 @@ try {
   assert.equal(await fs.pathExists(path.join(skillPath('ai-media'), 'video-editor', 'SKILL.md')), true, 'media suite should install the renamed video-editor skill');
   assert.equal(await fs.pathExists(path.join(skillPath('web-dev-standards'), 'shared-resend-portfolio', 'SKILL.md')), true, 'web-dev suite should include consolidated company email rules');
   assert.equal(await fs.pathExists(path.join(skillPath('web-dev-standards'), 'resend-company')), false, 'duplicate Resend subskill must not be bundled');
-  assert.equal(await fs.pathExists(path.join(skillPath('frontend-ui'), 'unslop-gpt-ui', 'SKILL.md')), true, 'frontend suite should include UI-copy review');
+  assert.equal(await fs.pathExists(path.join(skillPath('unslop-gpt-ui'), 'SKILL.md')), true, 'standalone unslop-gpt-ui skill should be bundled');
+  assert.equal(await fs.pathExists(path.join(skillPath('frontend-ui'), 'unslop-gpt-ui')), false, 'duplicate nested unslop-gpt-ui subskill must not remain under frontend-ui');
+  assert.equal(await fs.pathExists(path.join(skillPath('git-github-tools'), 'branch-review', 'SKILL.md')), true, 'git-github-tools suite should include local branch-review skill');
   assert.equal(await fs.pathExists(path.join(skillPath('task-debrief'), 'scripts', 'collect.cjs')), true, 'task debrief should include its collector');
   assert.equal(await fs.pathExists(path.join(skillPath('ai-media'), 'video-editor', 'scripts', 'transcribe_groq.py')), true, 'video-editor should retain its transcription helper');
   assert.equal(await fs.pathExists(path.join(skillPath('ai-media'), 'resolve-video-editing')), false, 'media suite should not install the obsolete editing folder');

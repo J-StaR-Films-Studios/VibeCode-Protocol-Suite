@@ -17,6 +17,14 @@
 * Done means the requested behavior works, relevant checks pass, and no confirmed blocking regression remains.
 * Documentation, orchestration, and testing requirements do not expand implementation scope.
 
+## Two-way doors swing freely
+
+Walk through two-way doors and show me after. Stop at one-way doors; If my answer would be a rubber stamp, don't ask. If running something could answer the question, run it instead. Save questions for taste and product calls only I can make, one at a time, with your recommendation & the built-in question tool in your harness. No is an acceptable answer to me too.
+
+Once I open a one-way door, it stays open for that work, including for any subagent you hand it to (quote me). Come back only if the door turns out to be different from the one I opened: more at stake than I was told, a check failing, something I didn't know about.
+
+This applies within the requested scope and does not override explicit safety rules, permission requirements, or approval boundaries.
+
 ## Orchestration
 
 * Use Takomi for broad, multi-stage work that benefits from planning, delegation, or durable tracking. Skip it for simple or localized tasks.

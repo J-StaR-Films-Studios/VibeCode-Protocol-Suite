@@ -4,7 +4,7 @@ description: Use when the user wants to babysit a PR, monitor its checks and rev
 metadata:
   author: J StaR Films
   coauthored: J StaR Films / Takomi
-  version: 1.2.0
+  version: 1.3.0
 ---
 
 # Babysit PR
@@ -54,7 +54,7 @@ Gather every review channel before editing. Confirm which commit each reviewer i
 
 A review comment is a recommendation, not an automatic task. While babysitting the PR, keep working through confirmed, necessary in-scope failures: regressions, correctness or security defects, data-loss or tenant-isolation risks, explicit requirement violations, and required checks broken by this PR. Diagnose first, make the narrowest fix, push to the PR branch, and recheck the latest head and affected tests and checks. If a fix requires an unapproved design choice, expanded scope, or risky external action, ask the user rather than guessing or calling the PR ready.
 
-If a finding is worthwhile but unnecessary for this PR and leaving it will not cause a major regression, search for an existing issue and ask the user before creating a new one. Show the finding and target repository; wait for approval before filing an issue or posting tracking links. If the user declines or issue creation is unavailable, report the deferred finding and why. Do not expand the PR to address it. Do not file style nits, speculation, duplicates, or false positives.
+If a finding is worthwhile but unnecessary for this PR and leaving it will not cause a major regression, search for an existing issue. Unless the user says otherwise, create one concise, redacted issue with the impact, evidence or reproduction, and a link to the PR or review comment; do not expand the PR to address it. Do not file style nits, speculation, duplicates, or false positives. If issue creation is unavailable, report the deferred finding and why.
 
 ## Limit review rounds
 

@@ -21,4 +21,4 @@ Architectural doctrines, testing boundaries, language standards, and framework g
 | **`nextjs-standards`** | Next.js App Router patterns, Server Components, server actions, and caching | [`nextjs-standards/SKILL.md`](nextjs-standards/SKILL.md) |
 | **`upgrading-expo`** | Expo SDK upgrades and React Native configuration | [`upgrading-expo/SKILL.md`](upgrading-expo/SKILL.md) |
 | **`monorepo-management`** | Turborepo and pnpm workspace dependency and boundary management | [`monorepo-management/SKILL.md`](monorepo-management/SKILL.md) |
-| **`shared-resend-portfolio`** | Shared Resend setup, including J StaR's sender, scoped keys, and contact routing | [`shared-resend-portfolio/SKILL.md`](shared-resend-portfolio/SKILL.md) |
+| **`shared-resend-portfolio`** | Shared Resend setup, scoped keys, and contact routing | [`shared-resend-portfolio/SKILL.md`](shared-resend-portfolio/SKILL.md) |
