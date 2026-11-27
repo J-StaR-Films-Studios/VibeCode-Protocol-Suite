@@ -3,18 +3,86 @@ name: task-debrief
 description: Use when the user invokes a task debrief to verify the agent's completed work and audit its child agents, time, logged model cost, and workflow lessons in a private report.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: 1.1.0
+version: 1.2.0
 disable-model-invocation: true
 ---
 
 # Task debrief
 
-Run this only when the user invokes `/skill:task-debrief`. Arguments may name a task or time range. This is a read-only audit of work, apart from files in `~/.agents/task-audits/`. Do not modify project files, skills, configuration or external services as part of the audit. Suggest improvements; seek separate approval to apply any of them. Do not spawn agents to audit agents by default.
+Run this only when explicitly invoked by the user (`/skill:task-debrief`, `/task-debrief`, or a direct request for a task debrief). Optional arguments may name a task or time range.
 
-1. **Completion gate, before any audit work.** Check your own live `todo` list and Takomi board, if used, for work belonging to the task being audited. Verify completed items against deliverables and checks, not status labels alone; report any relevant `pending`, `in_progress`, or `blocked` items. Do not mistake unrelated tasks for this task's unfinished work, silently mark items complete, or treat deferred work as finished. If this task has unfinished work, report it and stop before opening transcripts, collecting usage, or writing notes. If its task state cannot be inspected, report that limit and stop. Do not ask the user whether their to-do list is done; this is the agent's completion check. Continue with unfinished or unverifiable work only when the user explicitly requests an interim audit, and label it as such. After the gate passes, locate the invoking user message timestamp and use it as the cutoff so this audit does not count itself. If that timestamp is unavailable, state the chosen cutoff and its limitation. Use the current `PI_SESSION_FILE` from a Pi shell tool as the parent journal. If the journal holds multiple tasks, establish the requested task's start and end from the user's messages and completion; ask if the boundary is ambiguous. An ephemeral session or unavailable journal means costs are unknown, not zero. The current project is the repository root (or the working directory if no repository). Use its directory name as the report's project label; distinguish same-named projects by a short path hash if needed. Make a new report directory `~/.agents/task-audits/<project>/<task-id>/`, using the task's existing thread ID or journal session ID for `<task-id>`. Keep reports private and do not copy full transcripts or personal records into them.
-2. **Establish child ownership.** If T3 is available, get the current thread ID from `t3_thread_list` and paginate `includeSubagents: true` across the project. Select only descendants with an unbroken `parentThreadId` chain to this thread, not merely similar titles. Use `t3_thread_read` activity for each owned child to record its runs and their statuses/times. Match each child to a local Pi journal by a unique session name, creation time and worktree/session provenance. Inspect only candidate session headers, not every unrelated chat's messages. A matching title alone is insufficient. If several journals could match, leave that child unmatched and disclose the gap. If T3 isn't available, use explicit task/child IDs in local execution artifacts or user-supplied manifests; report ownership as unverified. Other providers' agents may have no local Pi journal; include them as missing-usage children, not as $0 agents. Never infer ownership from a project-wide file count.
-3. **Calculate usage.** Write a small `manifest.json` inside the private report directory, with the parent and each owned child's exact thread ID, parent ID, title, optional `sessionFile` and all returned run records. The manifest is private metadata, not a transcript. Run `node <skill-directory>/scripts/collect.cjs --parent "$PI_SESSION_FILE" --parent-thread <thread-id> --expected-children <count> --manifest <report-dir>/manifest.json --out <report-dir> --start <ISO-time> --cutoff <ISO-time>`. For no T3 children pass `--expected-children 0` and an empty manifest only when that zero is verified. The collector writes `usage.json` and `usage.md`. Verify the child count, matched journals, timestamp bounds and warnings before quoting totals. When usage records or child journals are missing, report *known logged estimate* and *unknown remainder*, not a full cost.
-4. **Read the task's evidence.** Inspect relevant user requests and corrections, task packets, child conclusions, test and release receipts, and actual blockers. Sample where large; cite concrete messages, files or dated events. Separate user-authored prompts from system notifications and compaction summaries. Say what went well, whether work went smoothly, what caused friction, what the user's prompting helped or complicated, and what the agent should change. Attribute failures fairly; label hypotheses as hypotheses. Distinguish calendar duration, summed child run intervals (which can overlap or include waits), actual tool activity and billed compute. Pi's `usage.cost` is a logged estimate, not a payment receipt. Provider subscriptions, external reviewers and infrastructure may be outside it.
-5. **Save one useful note.** Write `debrief.md` in the same report directory: task scope/outcome and remaining work; evidence-backed wins/friction; prompting feedback; harness/skill improvement candidates with owner and expected benefit; a short prioritized next-time checklist; link `usage.md`; coverage, estimate-vs-invoice caveat and any unknowns. Keep opinion and evidence separate. No raw prompt dumps or credential values. Mention where the notes live in the chat reply, along with the total *known logged* estimate and missing coverage. For an explicitly requested interim audit, list unfinished or unverifiable items and state that the task is not verified complete.
+## Rules
 
-For Pi-only use, there may be no T3 metadata. Then ask for a specific child manifest or report only the verified parent instead of inventing an all-agent total. On another harness, use its verified session and usage records; this collector is Pi JSONL-specific. Re-run with a new dated report directory or explicit consent before replacing an existing report.
+- Read-only audit: write only inside `~/.agents/task-audits/`. Do not modify project files, skills, config, or external services.
+- Suggest improvements in the report; ask for separate approval before applying any of them.
+- Do not spawn agents to audit agents by default.
+- Never copy full transcripts, raw prompt dumps, personal records, or credential values into reports.
+- On re-runs, use a new dated report directory or get explicit consent before replacing an existing report.
+
+## 1. Completion gate (before any audit work)
+
+Check your live `todo` list and Takomi board (if used) for items belonging to the audited task:
+
+- Verify completed items against real deliverables and checks, not status labels alone. Report any relevant `pending`, `in_progress`, or `blocked` items.
+- Do not confuse unrelated tasks with this task's unfinished work, silently mark items done, or treat deferred work as finished.
+- Do not ask the user whether their to-do list is done; this is the agent's own completion check.
+- If the task has unfinished work or its task state cannot be inspected, report that and stop before opening transcripts, collecting usage, or writing notes. Continue only if the user explicitly requested an interim audit, and label the report as interim.
+
+Once the gate passes, set the audit window and report directory:
+
+- Use the invoking user message timestamp as `--cutoff` so the audit does not count itself (if unavailable, state the chosen cutoff and its limitation).
+- Use `PI_SESSION_FILE` from a Pi shell tool as the parent journal. If it spans multiple tasks, bound `--start` and `--cutoff` using user messages and completion; ask if ambiguous. An ephemeral session or missing journal means costs are unknown, not zero.
+- Use the repo root (or working directory) name as `<project>` (add a short path hash if needed to disambiguate) and the task's thread ID or journal session ID as `<task-id>`. Create `~/.agents/task-audits/<project>/<task-id>/`.
+
+## 2. Establish child ownership
+
+- **In T3 Code / Takomi Code:** get the current thread ID via `t3_thread_list` and paginate `includeSubagents: true` across the project. Select only descendants with an unbroken `parentThreadId` chain to this thread (never match by similar title alone).
+- Call `t3_thread_read` (`view: "activity"`) for each owned child to record its runs, statuses, and timestamps.
+- Match each child to a local Pi journal by unique session name, creation time, and worktree/session provenance. Inspect candidate session headers only, not unrelated chat bodies. Leave ambiguous matches unmatched and disclose the gap.
+- **Outside T3 Code / Takomi Code:** use explicit task/child IDs from local execution artifacts or user-supplied manifests, and report ownership as unverified. For Pi-only sessions with no thread metadata, ask for a child manifest or report only the verified parent rather than inventing an all-agent total.
+- Count other providers' agents without local Pi journals as missing-usage children, never as `$0`. Never infer child ownership from a project-wide file count.
+
+## 3. Calculate usage
+
+Write a small private `manifest.json` inside the report directory containing the parent and each owned child's exact thread ID, parent ID, title, optional `sessionFile`, and returned run records.
+
+Run the bundled Pi JSONL collector:
+
+```bash
+node <skill-directory>/scripts/collect.cjs \
+  --parent "$PI_SESSION_FILE" \
+  --parent-thread <thread-id> \
+  --expected-children <count> \
+  --manifest <report-dir>/manifest.json \
+  --out <report-dir> \
+  --start <ISO-time> \
+  --cutoff <ISO-time>
+```
+
+- Pass `--expected-children 0` with an empty manifest only when zero children is verified.
+- Inspect the generated `usage.json` and `usage.md` to verify child count, matched journals, timestamp bounds, and warnings before quoting totals.
+- When any usage records or child journals are missing, report both the *known logged estimate* and the *unknown remainder*, never a complete cost.
+- On non-Pi runtimes, use that runtime's verified session and usage records instead of the Pi JSONL collector.
+
+## 4. Read the task's evidence
+
+Inspect relevant user requests and corrections, task packets, child conclusions, test/release receipts, and real blockers (sample large logs and cite concrete messages, files, or dated events).
+
+- Separate user-authored prompts from system notifications and compaction summaries.
+- Evaluate what went well, where friction happened, what in the user's prompting helped or complicated the work, and what the agent should do differently.
+- Attribute failures fairly and label hypotheses as hypotheses.
+- Distinguish calendar duration, summed child run intervals (which overlap and include waits), active tool work, and billed compute.
+- Treat Pi's `usage.cost` as a logged estimate, not an invoice; subscriptions, external reviewers, and infrastructure may sit outside it.
+
+## 5. Write `debrief.md` and report
+
+Save `debrief.md` in the same report directory with:
+
+- Task scope, outcome, and any remaining work
+- Evidence-backed wins and friction (keep facts and opinion separate)
+- Prompting feedback
+- Harness or skill improvement candidates (with owner and expected benefit)
+- Prioritized next-time checklist
+- Link to `usage.md`, coverage summary, estimate-vs-invoice caveat, and unknowns
+
+In your chat reply, state where the report files live, the total *known logged* estimate, and any missing coverage. For an explicit interim audit, list unfinished or unverifiable items and state that the task is not verified complete.

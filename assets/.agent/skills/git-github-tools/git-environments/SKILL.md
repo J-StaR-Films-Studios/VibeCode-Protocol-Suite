@@ -3,101 +3,95 @@ name: git-environments
 description: Use when bootstrapping a collaboration-ready project or retrofitting Git branch workflows, isolated development/Preview/QA/Production environments, secrets, CI checks, release workflows, and human/agent collaboration. Interview the user, propose a plan, and implement only after approval.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: 1.0.0
+version: 1.1.0
 ---
 
 # Git environments
 
-Make the project safe for humans and their agents to develop, test and release together. Adapt to the actual stack and budget. Installing or invoking this skill grants no infrastructure or deployment authority.
+Make a project safe for humans and agents to build, test, and release together. Match the actual stack and budget. Invoking this skill grants no infrastructure or deployment authority.
 
 ## 1. Inspect without changing state
 
-Read repository instructions and inspect tracked configuration, scripts, branch/worktree metadata, CI, hosting and existing setup/release docs. Preserve unrelated work. Inspect secret names and bindings, not secret values. Use private credential-entry tools when credentials become necessary; never request them in chat.
+Read repo instructions, config files, scripts, branch/worktree state, CI, hosting, and release docs. Do not create branches, files, services, or cloud resources during discovery.
 
-Identify what is implemented, documented, optional, missing or unverified. Local refs may be stale. Ask before fetching when network access has not been authorized. Confirm the intended repository, checkout and environment before every later mutation.
+- Preserve unrelated work.
+- Inspect secret names and bindings only, never secret values. Use private credential-entry tools when credentials are needed; never ask for secrets in chat.
+- Ask before fetching remotes if network access was not authorized.
+- For greenfield repos, inspect what exists without requiring a repo or stack upfront.
 
-For a new project, inspect what exists rather than requiring a repository or stack to have been created already. Do not create branches, files, services or resources during discovery.
-
-Completion: summarize the current code-to-environment map with repository evidence and explicit unknowns.
+**Done when:** you have summarized the current code-to-environment map with concrete repo evidence and explicit unknowns.
 
 ## 2. Interview the user
 
-Ask only questions not answered by inspection or the conversation. Group up to four concrete decisions at a time; explain trade-offs and allow custom answers. Use structured questions when supported. Cover:
+Ask only what inspection did not answer. Group up to four concrete decisions at a time with trade-offs and custom options (use structured question tools when available). Cover:
 
-- Stack, hosting, data sensitivity, team size, human reviewers, agent tools and budget.
-- Production branch name, shared Preview needs, release ownership and risk-based hotfix policy.
-- Local versus shared development state; database, auth, storage, email and other provider boundaries.
-- Developer-PC QA in a separate worktree, CI runners, or an optional persistent VM; browser/desktop tooling and required concurrency.
-- Secrets manager, individual access, CI identities, recovery ownership and permissions agents may receive.
+- Stack, hosting, data sensitivity, team size, human reviewers, agent tools, and budget.
+- Production branch name, shared `preview` branch needs, release ownership, and hotfix policy.
+- Local vs shared dev state across database, auth, storage, email, and third-party providers.
+- Local worktree QA, CI runners, or persistent VM, plus optional browser/Electron/MCP needs.
+- Secrets management, individual access, CI identities, recovery ownership, and agent permission scope.
 
-Recommend the baseline below, but resolve choices that affect cost, access or data safety instead of silently choosing them. Ask whether users need browser automation, Electron or MCPs; these are not universal dependencies.
+Recommend the baseline below, but never silently decide anything that changes cost, access, or data safety.
 
-Completion: the user has chosen the operating model; unresolved decisions are visible blockers rather than invented configuration.
+**Done when:** the user picks the operating model and any open choices are visible blockers rather than guessed config.
 
 ## 3. Propose the setup and stop for approval
 
-Read [the setup checklist](references/setup-checklist.md) when preparing the plan or implementing it. Present a compact plan in chat first. Name exact files, branches, resources, targets, anticipated costs, required permissions, verification and rollback. Ask where to keep durable project documentation if the repository has no established location.
+Read [the setup checklist](references/setup-checklist.md) before drafting the plan. Present a compact plan naming exact files, branches, resources, targets, expected costs, required permissions, verification steps, and rollback. Ask where durable docs belong if the repo has no established convention.
 
-Include an environment matrix with code source, deploy trigger, database, auth issuer/store, storage, outbound provider mode, credential scope, data policy and owner. Mark genuinely shared resources explicitly. Define what each kind of approval permits.
+- Include an environment matrix: code source, deploy trigger, database, auth issuer/store, storage, outbound provider mode, credential scope, data policy, and owner. Flag shared resources explicitly.
+- Separate repo file edits from external actions. Require explicit approval for provisioning, remote pushes, branch protection changes, secret updates, migrations, deployments, outbound messages, production access, and destructive cleanup. Broad plan approval never covers unspecified external side effects.
 
-Separate project-file changes from external actions. Require explicit approval for provisioning, remote branch pushes, protection settings, secret changes, migrations, deployments, outbound messages, production access and destructive cleanup. Broad plan approval does not authorize unspecified external effects. Follow stricter repository or tool rules.
-
-Completion: explicit approval of a bounded plan. If declined, paused or blocked, stop without automatic retries or substitute launches.
+**Done when:** the user explicitly approves a bounded plan. If declined, paused, or blocked, stop without retrying or substituting.
 
 ## 4. Implement the approved scope
 
-Reuse existing tools and conventions. Check current provider documentation and installed CLI behavior before writing provider-specific configuration; use specialist skills where available. Never copy environment IDs, credentials, accounts or deployment assumptions from another project.
+Confirm the target repo, checkout, and environment before every mutation.
 
-Keep implementation proportional. Start with project-local configuration, scripts, focused CI and short documentation. Add a project-specific verification recipe when there are real user paths to test; keep this global skill provider-neutral. Use durable orchestration only when scope warrants it and the active harness permits it.
+- Reuse existing repo tools and conventions. Check current provider docs and CLI behavior before writing provider config; delegate to specialist skills when available.
+- Never copy environment IDs, accounts, credentials, or deployment assumptions from another project.
+- Keep setup repeatable: preserve existing config, refuse conflicting bindings, list prerequisites, and provide a manual fallback if approved. Reruns must inspect existing state instead of blindly overwriting it.
+- Keep changes proportional: start with project-local config, scripts, focused CI, short docs, and a real user-path verification recipe where warranted.
 
-Make setup repeatable: preserve existing configuration, refuse conflicting bindings, report prerequisites, and provide an explicit manual fallback if approved. A rerun must inspect completed work rather than blindly overwrite it.
-
-Completion: approved artifacts exist, required external actions are separately authorized and completed or explicitly blocked, and every changed binding has a known target.
+**Done when:** approved files exist, each required external action is separately authorized and completed (or explicitly blocked), and every changed binding has a verified target.
 
 ## 5. Verify and hand off
 
-Run narrow offline/configuration checks first. Run live or browser checks only against authorized targets with controlled data. Check both the intended success and relevant wrong-target/permission refusal paths. Inspect the final diff and remove unrelated changes.
+Run narrow offline config checks first. Run live or browser checks only against authorized targets with controlled data, testing both the intended success path and wrong-target or permission-refusal paths.
 
-Demonstrate a contributor setup and an exact-commit QA run where access allows. If live prerequisites are unavailable, report the setup as configured but unverified. A file, green process exit, screenshot or frontend build alone is not acceptance.
+- Demonstrate contributor setup and an exact-commit QA run where access allows. If live prerequisites are missing, mark the setup configured but unverified.
+- A file on disk, green process exit, screenshot, or frontend build alone is not full acceptance.
+- Inspect the final diff and remove unrelated changes. Update project docs in their existing location and add only brief pointers to agent instructions.
 
-Record what was tested, what was skipped/blocked and why, who owns release/recovery, and remaining manual steps. Document changed setup, commands and approvals in the project's existing structure; add only concise pointers to agent instructions.
-
-Completion: report implemented versus proposed controls, checks actually run and their outcomes, unresolved risks and the next owner action. Never label the project fully ready while required controls are unverified.
+**Done when:** you report implemented vs proposed controls, exact checks run and results, release/recovery ownership, remaining manual steps, and unresolved risks. Never call the project fully ready while required controls remain unverified.
 
 ## Default operating model
 
 ### Branches and promotion
 
-Keep two permanent branches unless the project needs another model: existing `main` or `master` for Production source, and `preview` for integration and human acceptance. Do not rename an existing Production branch by default.
-
-Use one task branch and worktree per independent change. Start from current Production for standalone work, or Preview for changes depending on unreleased code. Name and verify the base explicitly.
-
-Normal route: task branch -> reviewed PR to Preview -> affected-feature acceptance -> separately reviewed release PR to Production source. Promote all Preview ancestry only when the whole batch is approved. Otherwise move only the reviewed feature commits onto the current Production base and rerun checks on that candidate. Record SHA changes from cherry-picks, rebases or merge commits.
-
-Allow a direct hotfix PR to Production source only under an agreed risk policy with review and relevant QA. Line count is not risk: auth, payments, schema, permissions and secrets need heightened review. Sync released hotfixes back into Preview through review. A direct release path is not permission to bypass PRs or push directly to a protected branch.
+- Keep two permanent branches by default: `main` (or existing `master`) for Production source, and `preview` for integration and human acceptance. Do not rename an existing Production branch by default. (For tiny internal repos that will never scale into a public product, trunk-based `main` + per-PR previews is an acceptable lighter option if the user chooses it.)
+- Use one task branch and worktree per independent change, explicitly anchored to Production (standalone work) or `preview` (dependent work).
+- **Normal flow:** task branch -> reviewed PR to `preview` -> affected-feature acceptance -> separately reviewed release PR to Production. Promote full `preview` ancestry only when the whole batch is approved; otherwise move only approved commits onto current Production, rerun checks, and record resulting SHAs.
+- **Hotfixes:** allow direct PRs to Production only under an agreed risk policy with review and QA, then sync back into `preview` via review. Line count is not risk: auth, payments, schema, permissions, and secrets always need heightened review. Never bypass PRs or push directly to protected branches.
 
 ### QA is an environment, not necessarily a branch
 
-Default to an isolated worktree on the developer's PC at an explicit commit, with reusable installed tooling and controlled test bindings. A dedicated QA branch is optional for maintained code differences or a deliberately approved integration queue. If retained, record how it tracks upstream and how tests identify its exact tested merge commit.
-
-A worktree separates files, not remote data or credentials. Use separate test resources, or explicitly serialize a shared synthetic backend. Give concurrent runs separate ports, artifact paths, auth sessions and fixture ownership. Local locks do not coordinate multiple machines.
-
-Offer CI or a persistent VM when team access, desktop tooling or concurrency warrants the cost. Reuse pinned tooling/images and caches, not dirty source, authenticated browser profiles or unknown fixtures. Provision VM/MCP access only with approval; treat arbitrary agent modules as trusted code, not a sandbox.
+- Default to an isolated local worktree at an explicit commit with reusable tooling and controlled test bindings. Keep a dedicated QA branch only for deliberate code deltas or an approved integration queue.
+- **A worktree separates files, not remote data or credentials.** Use separate test resources or explicitly serialize a shared synthetic backend. Isolate ports, artifact paths, auth sessions, and fixture ownership across concurrent runs.
+- Use CI or a persistent VM only when team access, desktop tooling, or concurrency justifies the cost. Reuse pinned images and caches, never dirty checkouts or authenticated personal browser profiles. Treat arbitrary agent modules/MCPs as trusted code, not a sandbox.
 
 ### Credentials and side effects
 
-Give humans individual access and agents only task-scoped development/test credentials. A developer's authenticated shell is not authority to use all its credentials. Prefer separate nonproduction databases, object stores and auth projects/issuers. Confirm issuer, callback origins and storage binding as well as database URL.
-
-Use least-privilege runtime and CI credentials per environment. A launcher that fetches only dev secrets is not isolation if its credential can also fetch Production secrets. Keep secret values out of Git, prompts, logs, reports, browser evidence and frontend environments. Public configuration is not a place for private credentials.
-
-Use synthetic data by default. Copied Production records require a separately approved sanitization and access plan. Nonproduction email must use capture, a safe sink or enforced recipient allowlisting, including auth emails and background jobs. Establish sandbox mode and spending limits for other providers before testing them. Missing safeguards mean blocked, not permission to use live recipients.
+- Give humans individual access and give agents only task-scoped dev/test credentials. An authenticated developer shell is not permission to use every credential in it.
+- Isolate nonproduction databases, object stores, and auth issuers/callbacks. A dev launcher is not isolated if its token can also read Production secrets.
+- Keep secret values out of Git, prompts, logs, reports, browser traces, and frontend env configs.
+- Default to synthetic test data; copying Production records requires a separately approved sanitization plan.
+- Force nonproduction email (including auth emails and background jobs) to a capture sink or strict allowlist, and set sandbox modes and spending caps on paid providers. Missing safeguards mean blocked, never send to live recipients.
 
 ### Target proof and truthful QA
 
-Before cloud mutations, verify the effective provider account/project/environment and resource IDs through non-mutating checks with the actual execution credential. A profile filename, branch, selector or key prefix is insufficient. Where supported and authorized, verify limited credentials are denied on protected targets; do not probe Production without permission. Stop on ambiguity or mismatch. Separate frontend builds from backend/schema deployments.
-
-Seed only an identified test target with deterministic synthetic fixtures and run markers. Ordinary QA must not automatically deploy, reseed or wipe shared state. Require reviewed ownership/inventory checks and explicit destructive approval for reset; preserve unrelated data, shared assets and evidence. Stop only owned processes and remove worktrees only after checking private/untracked files and obtaining required approval.
-
-Tie each QA result to the full source SHA, dirty state, runner/tool versions, app artifact/deployment revision, backend/schema revision if attested, exact resource identities, roles, assertions and fixture/run IDs. Keep unknown revisions unverified. Clean source is required for a reproducible commit-based pass. Changed candidates need checks again; a pass on an ancestor is not automatically a pass on the release commit.
-
-Keep raw authenticated traces and sessions private. Publish only explicitly reviewed/redacted evidence. Preserve failed evidence and report passed, failed, blocked and skipped criteria separately. Baseline smoke is not feature acceptance or proof of every role, tenant or provider.
+- Before any cloud mutation, verify the effective account, project, environment, and resource IDs via non-mutating calls using the actual execution credential. A filename, branch name, or key prefix is not proof.
+- Separate frontend builds from backend/schema deployments. Do not probe Production without permission; stop on any target mismatch.
+- Seed only verified test targets with deterministic synthetic fixtures and run markers. Ordinary QA must not auto-deploy, reseed, or wipe shared state. Stop only owned processes and check untracked files before removing worktrees.
+- Tie every QA report to the full commit SHA, dirty state, tool versions, artifact/deployment revision, backend revision (if attested), exact resource IDs, roles, assertions, and fixture IDs. Re-verify after any commit change.
+- Keep raw authenticated traces private; redact before publishing. Report passed, failed, blocked, and skipped checks separately. A smoke check is never full feature or multi-role acceptance.
