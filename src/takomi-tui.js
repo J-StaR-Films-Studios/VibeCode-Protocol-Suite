@@ -126,8 +126,8 @@ export function launchTakomiTUI(stats, options = {}) {
       process.stdout.write(EXIT_ALT_SCREEN);
       if (process.stdin.isTTY) {
         process.stdin.setRawMode(false);
-        process.stdin.pause();
       }
+      process.stdin.pause();
     } catch {}
     if (printStatic) {
       console.log(renderTakomiStats(stats, options));

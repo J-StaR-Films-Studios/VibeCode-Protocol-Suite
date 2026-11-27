@@ -78,6 +78,8 @@ try {
     process.exit = exit;
     if (tty) Object.defineProperty(process.stdout, 'isTTY', tty); else delete process.stdout.isTTY;
     for (const { emitter, event, before } of listenerSets) for (const listener of emitter.listeners(event)) if (!before.includes(listener)) emitter.removeListener(event, listener);
+    process.stdin.pause();
+    process.stdin.unref?.();
   }
   console.log('✓ TUI overview/project/session/month summaries and bounded inspector fields');
 
