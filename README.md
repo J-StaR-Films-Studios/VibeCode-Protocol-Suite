@@ -200,7 +200,7 @@ npx -y skills add https://github.com/JStaRFilms/VibeCode-Protocol-Suite
 
 **Engineering Principles** - `engineering-principles` (21 foundational discipline principles: `boundary-discipline`, `build-the-lever`, `model-the-domain`, `type-system-discipline`, `guard-the-context-window`, `prove-it-works`, `subtract-before-you-add`, and more)
 
-**Developer / Frameworks** - `web-dev-standards` (`nextjs-standards`, `typescript-standards`, `test-driven-development`, `codebase-design`, `interactive-wizard`, `monorepo-management`, `upgrading-expo`, `shared-resend-portfolio`), `ai-sdk`, `git-github-tools` (`github-ops`, `git-worktree`, `issue-pr-triage`, `pr-comment-fix`, `resolving-merge-conflicts`), `context7`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode`
+**Developer / Frameworks** - `web-dev-standards` (`nextjs-standards`, `typescript-standards`, `test-driven-development`, `codebase-design`, `interactive-wizard`, `monorepo-management`, `upgrading-expo`, `shared-resend-portfolio`), `ai-sdk`, `git-github-tools` (`github-ops`, `git-worktree`, `git-environments`, `issue-pr-triage`, `pr-comment-fix`, `resolving-merge-conflicts`), `context7`, `jules`, `anti-gravity`, `wait-what`, `bro`, `poteto-mode`
 
 **Security & Web Audits** - `security-audit`, `audit-website`
 
