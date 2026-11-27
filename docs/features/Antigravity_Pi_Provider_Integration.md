@@ -1,114 +1,51 @@
 # Antigravity Pi Provider Integration
 
-## Executive Summary
+## Summary
 
-This feature spec outlines the integration of **Google Antigravity** (via the local `agy` CLI binary) into the **VibeCode Protocol Suite / Takomi** as a native **Pi Model Provider Extension** (`pi-antigravity-provider`).
-
-By extending Pi's model provider layer rather than modifying T3 Code's server internals, Antigravity models automatically become available across all T3 surfaces (Desktop, Web, and Mobile) and terminal Pi (`pi -r`) while preserving 100% of Takomi's subagent tools, custom prompt rules, context manager, and structured UI cards out of the box.
-
----
-
-## Architectural Strategy: Why a Pi Extension?
+Takomi integrates Google Antigravity into Pi as a native model provider extension under `.pi/extensions/antigravity-provider/`. It speaks Agent Client Protocol (ACP) over stdio to Google's official `agy acp` CLI (1.5.1+) rather than the retired `agy -p` print wrapper or the legacy two-binary `agy_acp_server` + `localharness_external` bundle.
 
 ```mermaid
 flowchart TD
-    UI[T3 Code / Terminal Pi] -->|RPC get_state| Pi[Pi Harness / Takomi Engine]
-    Pi -->|Selects Model| Ext[Antigravity Pi Extension]
-    Ext -->|Executes per turn: agy -p| AGY[Anti-Gravity CLI Executable]
-    AGY -->|Returns Text / Stream| Ext
-    Ext -->|Streams Deltas| Pi
-    Pi -->|Executes Takomi Tools & Render Cards| UI
+    UI[T3 / Takomi Code / Terminal Pi] -->|Pi Model Provider| Ext[antigravity-provider]
+    Ext -->|JSON-RPC 2.0 ND-JSON over stdio| AGY[agy acp 1.5.1+]
+    AGY -->|session/update + PromptResponse.usage| Ext
+    Ext -->|Thinking, text, activity, real token usage| UI
 ```
 
-### Key Advantages:
+## Binary resolution
 
-1. **Zero T3 Code modifications:** T3 Code's `PiAdapter` queries Pi for registered models dynamically via JSON-RPC `get_state`. Once Pi registers `antigravity/...` models, T3 Code displays them instantly in composer pickers.
-2. **Preserves Takomi Ecosystem:** Pi remains the outer agent harness, keeping all Takomi tools (`ask_user_question`, todo cards, subagent orchestration, VibeCode skills, context mode) active regardless of the underlying LLM backend.
-3. **Seamless Multi-Surface Support:** Works identically in T3 Desktop, T3 Web, T3 Mobile, and terminal Pi.
+`resolveAntigravityBinary` in `.pi/extensions/antigravity-provider/binary.ts` resolves the single-binary Antigravity CLI (`agy.exe` on Windows, `antigravity` or `agy` on macOS and Linux) in this order:
 
----
+1. Explicit link via `.pi/antigravity.json` (`binaryPath`) or `ANTIGRAVITY_ACP_BIN`.
+2. Takomi Code managed runtime (`~/.takomi-code/tools/antigravity-acp/<platform>-<arch>`).
+3. T3 Code managed runtime (`~/.t3/tools/antigravity-acp/<platform>-<arch>`).
+4. `agy` or `antigravity` on `PATH`.
+5. Takomi managed runtime (`~/.takomi/tools/antigravity-acp/<platform>-<arch>`).
+6. Legacy fallback (`agy_acp_server` + `localharness_external`) only when no modern CLI binary is installed anywhere.
 
-## Terms of Service & Compliance Verification
+Takomi reads `.install-complete.json` (`executable.name` and `version`) from managed installs and checks `initialize.agentInfo.version >= 1.5.1` at handshake. Older 1.4/1.5.0 CLI builds only served allowlisted editors and are rejected with an update message.
 
-| Check | Status | Verification |
-| :--- | :--- | :--- |
-| **Google Terms of Service** | **COMPLIANT** | The extension executes the user's locally installed, officially authenticated `agy` CLI binary on their local OS via process IPC (stdin/stdout). No private API keys are scraped, reverse-engineered, or proxied to third-party servers. |
-| **Harness Ownership** | **COMPLIANT** | The user runs their own software locally. T3 Code / Pi acts purely as a local GUI and orchestration wrapper around the official CLI binary. |
+## Spawn hygiene and authentication
 
----
+`buildAntigravitySpawnEnv` in `.pi/extensions/antigravity-provider/acp-client.ts` strips host-leaked variables before spawning `agy acp`:
 
-## The "Harness-inside-Harness" Tool Boundary
+- Strips `T3_ACP_*`, `T3CODE_*`, `ANTIGRAVITY_AGENTAPI_EXE`, `ANTIGRAVITY_APP_DATA_DIR`, `ANTIGRAVITY_SOURCE_METADATA`, `CHROME_CRASHPAD_PIPE_NAME`, `ELECTRON_RUN_AS_NODE`, `BROWSER`, and fake loopback `SSH_CONNECTION=127.0.0.1 0 127.0.0.1 0` (preserving genuine remote `SSH_CONNECTION` values).
+- Strips inherited private `GEMINI_HOME` paths pointing inside a host's `providers/antigravity/` directory unless `geminiDir` or `ANTIGRAVITY_ACP_GEMINI_DIR` is explicitly configured.
+- Sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` so the CLI does not self-update mid-session.
+- When an explicit `geminiDir` is configured, passes `--gemini-dir <absPath>` (and optional relative `--app-data-dir` via `appDataDir` / `ANTIGRAVITY_ACP_APP_DATA_DIR`) and sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` so Antigravity 1.5.16+ stores tokens in that profile instead of colliding with the global OS keyring.
 
-Both **Pi** and **`agy`** (Anti-Gravity CLI) have built-in tool execution loops (file edits, shell execution, search). Running both tool loops simultaneously leads to double execution, file conflicts, and state desynchronization.
+During handshake, the client declares `clientCapabilities.auth.terminal = true` and selects `terminal-login` when advertised (falling back to `oauth-personal` on older runtimes). Stored credentials authenticate without popping open a browser; missing or expired sign-in surfaces a `-32000` error pointing to `agy acp --login` or `agy login`.
 
-### Resolution:
-- **`agy` runs in Pure Completion Mode:** When Pi delegates a turn to the Antigravity extension, it instructs `agy` not to execute tools locally (`Do not use tools. Return standard response text or tool calls only`).
-- **Pi owns Tool Execution & Safety:** Pi receives Antigravity's text and tool call intent, performs safety checks, handles user approval, executes local file/shell operations, and formats Takomi UI cards.
+## Protocol capabilities
 
----
+- **Model and `thought_level` options.** Reads `configOptions` (`model` and `thought_level`) on `session/new`, `session/set_config_option`, and `config_option_update` notifications. Pi's thinking slider maps onto the active model's `thought_level` options (with legacy suffix fallback for pre-1.4 servers).
+- **Native system prompt append.** When `agentCapabilities._meta.antigravity.systemPrompt.append` is `true`, passes the Pi system prompt via `session/new`'s `_meta.antigravity.systemPrompt.append` instead of prepending `[SYSTEM]` to the first user message.
+- **Native image prompts.** When `promptCapabilities.image` is `true`, forwards supported image blocks (`image/png`, `image/jpeg`, `image/webp`, `image/bmp`, up to 10 MiB each and 50 MiB total) directly in `session/prompt`.
+- **Real per-turn usage.** Uses `PromptResponse.usage` (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`, `totalTokens`) and `usage_update.size` (context window), falling back to `chars / 4` estimation only when a server omits usage.
+- **Checklist, activity, and cancellations.** Converts `agy` 1.5's `Run update_steps` tool calls into `plan` status lines (ignoring failed calls and `skipped` steps), answers late `session/request_permission` calls on cancelled sessions with `cancelled`, treats `stopReason === "refusal"` as quota exhaustion, and shuts down the ACP child on `session_shutdown`.
 
-## Session Management & Mid-Chat Model Switching
+## Verification
 
-### 1. Pi is the Single Source of Truth
-- Pi owns the master thread history (`.jsonl` session file), system prompts, active workspace context, and token compaction.
-- The extension does **not** rely on `agy`'s internal conversation storage for thread persistence.
-
-### 2. Stateless Turn Execution (`agy -p`)
-- Each turn, Pi formats the current prompt/context delta and calls `agy -p` (print mode) with a timeout and log wrapper.
-- **Mid-Chat Switching:** Because Pi owns the master thread, you can switch from Claude 3.7 to Antigravity Gemini 3.6 Flash for a complex reasoning step and back to Grok seamlessly in the **same thread** without history loss.
-
-### 3. Server-Side Context Caching
-- Google Gemini backends natively perform KV prompt caching for repeated system instructions and context prefixes across API turns.
-- Stateless turn execution preserves high speed and low latency without maintaining complex client-side session files inside `agy`.
-
----
-
-## Technical Blueprint: Extension Implementation
-
-### Location in VibeCode Protocol Suite Repo:
-`src/extensions/antigravity-provider/index.ts` (or `plugins/pi-antigravity-provider/`)
-
-### Core Model Declarations:
-- `antigravity/gemini-3.5-pro`
-- `antigravity/gemini-3.6-flash`
-- `antigravity/gemini-3.6-ultra`
-
-### Execution Pattern:
-```bash
-agy -p "<formatted_prompt>" \
-  --print-timeout 120s \
-  --log-file "<temp_log_path>"
-```
-
-### Transcript Parser & Streaming:
-- Reads the generated transcript at `C:/Users/johno/.gemini/antigravity-cli/brain/<conv_id>/.system_generated/logs/transcript.jsonl` or captures stdout.
-- Yields text tokens and thinking/reasoning blocks to Pi's model provider interface.
-
----
-
-## Verification & Deployment Plan
-
-1. **Local Test:** Link extension to `C:\Users\johno\.pi\agent\extensions\antigravity-provider`.
-2. **Model Discovery Test:** Launch terminal `pi` and verify `pi models` lists `antigravity/*`.
-3. **T3 Code Test:** Launch T3 Code Desktop/Web and verify Antigravity models appear in the composer dropdown and stream turns cleanly.
-4. **Publish & Distribution:** Bundle package as `@juicesharp/pi-antigravity-provider` for NPM distribution.
-
----
-
-## Implementation Learnings & Architecture Status
-
-### 1. Lossless File-Based Context Loading (`@[file]`)
-- **Problem Solved:** Passing long prompt histories directly as CLI string flags (`agy -p "..."`) triggers Windows command-line string length limits (`cmd.exe` 8,191 chars).
-- **Solution Implemented:** The extension writes the system prompt and conversation history up to the current turn into a temporary context file (`takomi_antigravity_ctx_<sessionId>.md`). It then passes `@[path_to_context.md]` to `agy -p`.
-- **Result:**
-  - Zero command-line string length errors (CLI argument footprint is ~100 bytes).
-  - 100% loss-free context retention (no aggressive prompt truncation needed).
-  - Preserves Google Gemini server-side KV prompt context caching across API turns.
-
-### 2. Tool Calling Boundary & Harness Identity (Current Findings)
-- **Experimentation:** We tested injecting JSON tool schemas into the context file to allow `agy -p` to emit structured tool-call blocks (`toolCall`) for Pi to execute.
-- **Finding:** Because `agy` is an agent harness with its own built-in system prompt instructions, attempting to prompt `agy -p` to execute synthetic outer tool calls causes instruction leakage—`agy` confuses its own CLI environment with Takomi/Pi tools.
-- **Current Strategy:**
-  - Treat `agy` directly as a top-level harness/GUI target when complex autonomous tool loops are required.
-  - Keep `antigravity-provider` in Pi as a **pure completion, reasoning, and text-generation engine** with lossless file-based context loading (`@[file]`).
-
+- `node scripts/test-antigravity-binary.js`
+- `node scripts/test-antigravity-acp.js`
+- `node scripts/smoke-antigravity-live.js --prompt` (live `agy acp` check against a signed-in local CLI)

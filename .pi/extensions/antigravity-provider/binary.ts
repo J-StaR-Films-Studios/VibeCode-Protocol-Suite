@@ -10,10 +10,12 @@ export type AntigravityBinarySource =
   | "takomi-managed"
   | "missing";
 
+export type AntigravityBinaryKind = "cli" | "legacy";
+
 export interface AntigravityBinaryConfig {
-  /** Explicit link to an existing server, e.g. the Takomi Code or T3-managed exe. */
+  /** Explicit link to an existing agy CLI or legacy server binary. */
   binaryPath?: string;
-  /** Harness helper next to a legacy server. Defaults to the sibling file. */
+  /** Legacy harness helper next to agy_acp_server. Ignored for modern agy CLI binaries. */
   harnessPath?: string;
   /** Override for tests. Defaults to ~/.takomi-code. */
   takomiCodeDir?: string;
@@ -21,48 +23,63 @@ export interface AntigravityBinaryConfig {
   t3Dir?: string;
   /** Override for tests. Defaults to ~/.takomi. */
   takomiDir?: string;
+  /** Override PATH for tests. Defaults to process.env.PATH. */
+  pathEnv?: string;
 }
 
 export interface AntigravityBinaryResolution {
   source: AntigravityBinarySource;
+  kind?: AntigravityBinaryKind;
   executablePath?: string;
   harnessPath?: string;
-  args?: string[];
   version?: string;
   detail: string;
 }
 
+/** `agy acp` 1.5.1+ opens all account models to every ACP client; older builds allowlisted editors. */
+export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
+
+export function parseAntigravityVersion(version: string | null | undefined): readonly [number, number, number] | undefined {
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
+  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+export function compareAntigravityVersions(
+  left: readonly [number, number, number],
+  right: readonly [number, number, number],
+): number {
+  for (let i = 0; i < 3; i++) {
+    const diff = left[i] - right[i];
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+export function isCompatibleAntigravityVersion(version: string | null | undefined): boolean {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareAntigravityVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
+}
+
+export function isAntigravityCliName(candidate: string): boolean {
+  const base = candidate.split(/[\\/]/u).at(-1) ?? "";
+  return /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/iu.test(base);
+}
+
+/** Modern single-binary Antigravity CLI executable names (`agy acp`). */
+export function cliExecutableNames(platform: NodeJS.Platform = process.platform): string[] {
+  return platform === "win32"
+    ? ["agy.exe", "antigravity.exe", "agy.cmd", "agy.bat"]
+    : ["antigravity", "agy"];
+}
+
+/** Legacy 2-binary ACP server names (retained only for backwards-compatible fallback). */
 export function executableNames(platform: NodeJS.Platform = process.platform): {
-  cli: string;
   executable: string;
   harness: string;
 } {
   return platform === "win32"
-    ? {
-        cli: "agy.exe",
-        executable: "agy_acp_server.exe",
-        harness: "localharness_external.exe",
-      }
-    : {
-        cli: "agy",
-        executable: "agy_acp_server.par",
-        harness: "localharness_external",
-      };
-}
-
-export function isLegacyServerBinary(executablePath: string): boolean {
-  const base = path.basename(executablePath).toLowerCase();
-  return base === "agy_acp_server.exe" || base === "agy_acp_server.par";
-}
-
-export function acpArgsForBinary(
-  executablePath: string,
-  platform: NodeJS.Platform = process.platform,
-): string[] {
-  if (isLegacyServerBinary(executablePath)) {
-    return platform === "linux" ? ["--uid="] : [];
-  }
-  return ["acp"];
+    ? { executable: "agy_acp_server.exe", harness: "localharness_external.exe" }
+    : { executable: "agy_acp_server.par", harness: "localharness_external" };
 }
 
 function fileExists(p: string): boolean {
@@ -81,51 +98,62 @@ function readJsonFile<T>(p: string): T | undefined {
   }
 }
 
-interface InstallCompleteRecord {
+interface ManagedRecord {
   version?: string;
-  executable?: { name?: string };
+  executable?: { name?: string; bytes?: number };
+}
+
+interface ManagedResolved {
+  kind: AntigravityBinaryKind;
+  executablePath: string;
+  harnessPath?: string;
+  version?: string;
 }
 
 /**
- * Resolve a versioned install dir laid out like Takomi Code / T3:
+ * Resolve a versioned managed install directory laid out like T3 / Takomi Code:
  *   <root>/active.json -> { releaseId }
- *   <root>/versions/<releaseId>/{agy.* | agy_acp_server.* + localharness_external*}
  *   <root>/versions/<releaseId>/.install-complete.json -> { version, executable?: { name } }
+ *
+ * Supports both modern single-binary CLI installs (`agy.exe` / `antigravity`)
+ * and legacy two-binary installs (`agy_acp_server.*` + `localharness_external*`).
  */
 function resolveManagedDir(
   managedDir: string,
-  names: { cli: string; executable: string; harness: string },
-): Pick<AntigravityBinaryResolution, "executablePath" | "harnessPath" | "args" | "version"> | undefined {
+  platform: NodeJS.Platform = process.platform,
+): ManagedResolved | undefined {
   const active = readJsonFile<{ releaseId?: string }>(path.join(managedDir, "active.json"));
   if (!active?.releaseId) return undefined;
   const versionDir = path.join(managedDir, "versions", active.releaseId);
-  const record = readJsonFile<InstallCompleteRecord>(path.join(versionDir, ".install-complete.json"));
+  const record = readJsonFile<ManagedRecord>(path.join(versionDir, ".install-complete.json"));
 
-  const candidates: string[] = [];
-  const manifestName = record?.executable?.name?.trim();
-  if (manifestName && path.basename(manifestName) === manifestName) {
-    candidates.push(manifestName);
-  }
-  if (!candidates.includes(names.cli)) candidates.push(names.cli);
-  if (!candidates.includes(names.executable)) candidates.push(names.executable);
-
-  for (const name of candidates) {
-    const executablePath = path.join(versionDir, name);
-    if (!fileExists(executablePath)) continue;
-    if (isLegacyServerBinary(executablePath)) {
-      const harnessPath = path.join(versionDir, names.harness);
-      if (!fileExists(harnessPath)) continue;
+  // 1. Modern CLI binary named in .install-complete.json (or standard CLI filename).
+  const recordedName = record?.executable?.name?.trim();
+  const cliCandidates = [
+    ...(recordedName && isAntigravityCliName(recordedName) ? [recordedName] : []),
+    ...cliExecutableNames(platform),
+  ];
+  for (const name of cliCandidates) {
+    const candidate = path.join(versionDir, name);
+    if (fileExists(candidate)) {
       return {
-        executablePath,
-        harnessPath,
-        args: acpArgsForBinary(executablePath),
-        version: record?.version,
+        kind: "cli",
+        executablePath: candidate,
+        ...(record?.version ? { version: record.version } : {}),
       };
     }
+  }
+
+  // 2. Legacy 2-binary pair fallback.
+  const legacyNames = executableNames(platform);
+  const executablePath = path.join(versionDir, legacyNames.executable);
+  const harnessPath = path.join(versionDir, legacyNames.harness);
+  if (fileExists(executablePath) && fileExists(harnessPath)) {
     return {
+      kind: "legacy",
       executablePath,
-      args: acpArgsForBinary(executablePath),
-      version: record?.version,
+      harnessPath,
+      ...(record?.version ? { version: record.version } : {}),
     };
   }
   return undefined;
@@ -136,20 +164,14 @@ function platformArchDir(platform: NodeJS.Platform, arch: string): string {
 }
 
 function findOnPath(
-  names: { cli: string; executable: string; harness: string },
-): { executablePath: string; harnessPath?: string } | undefined {
-  const pathEnv = process.env.PATH ?? "";
-  for (const target of [names.cli, names.executable]) {
-    for (const dir of pathEnv.split(path.delimiter)) {
-      if (!dir) continue;
-      const candidate = path.join(dir, target);
-      if (!fileExists(candidate)) continue;
-      if (isLegacyServerBinary(candidate)) {
-        const harnessPath = path.join(dir, names.harness);
-        if (!fileExists(harnessPath)) continue;
-        return { executablePath: candidate, harnessPath };
-      }
-      return { executablePath: candidate };
+  candidateNames: string[],
+  pathEnv: string,
+): string | undefined {
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    for (const name of candidateNames) {
+      const candidate = path.join(dir, name);
+      if (fileExists(candidate)) return candidate;
     }
   }
   return undefined;
@@ -157,24 +179,23 @@ function findOnPath(
 
 /**
  * Resolution order:
- *   1. explicit link (binaryPath / ANTIGRAVITY_ACP_BIN) — user-owned server
- *   2. Takomi Code-managed runtime (~/.takomi-code/tools/antigravity-acp/...) — read-only reuse
- *   3. T3-managed runtime (~/.t3/tools/antigravity-acp/...) — read-only reuse
- *   4. PATH lookup (agy / agy_acp_server)
- *   5. Takomi-managed fallback (~/.takomi/tools/antigravity-acp/...)
+ *   1. Explicit link (binaryPath / ANTIGRAVITY_ACP_BIN) — supports both modern
+ *      `agy`/`antigravity` CLI and legacy `agy_acp_server` + harness
+ *   2. Modern CLI (`agy` / `antigravity`, single binary) across:
+ *      a. Takomi Code managed (~/.takomi-code/tools/antigravity-acp/...)
+ *      b. T3 Code managed (~/.t3/tools/antigravity-acp/...)
+ *      c. PATH (`agy` / `antigravity`)
+ *      d. Takomi managed (~/.takomi/tools/antigravity-acp/...)
+ *   3. Legacy fallback (`agy_acp_server` + `localharness_external`) if no modern
+ *      CLI binary is installed anywhere.
  *
- * Binary location and auth profile are independent: reusing a binary does
- * not reuse its owner's credentials. Auth reuse is a GEMINI_HOME decision,
- * handled where the ACP process is spawned, not here.
- *
- * Takomi never installs into ~/.gemini — that tree is Google-owned mutable
- * state (CLI/IDE/browser profiles, oauth tokens). Versioned artifacts belong
- * in a tool dir with an active.json pointer, mirroring Takomi Code / T3.
+ * Takomi never installs into ~/.gemini — that tree is Google-owned mutable state.
  */
 export function resolveAntigravityBinary(
   config: AntigravityBinaryConfig = {},
 ): AntigravityBinaryResolution {
-  const names = executableNames();
+  const platform = process.platform;
+  const legacyNames = executableNames(platform);
   const envBin = process.env.ANTIGRAVITY_ACP_BIN?.trim();
   const envHarness = process.env.ANTIGRAVITY_ACP_HARNESS?.trim();
   const binaryPath = config.binaryPath?.trim() || envBin || undefined;
@@ -185,109 +206,125 @@ export function resolveAntigravityBinary(
     if (!fileExists(binaryPath)) {
       return {
         source: "missing",
-        detail: `Linked Antigravity server not found: ${binaryPath}`,
+        detail: `Linked Antigravity binary not found: ${binaryPath}`,
       };
     }
-    const args = acpArgsForBinary(binaryPath);
-    if (isLegacyServerBinary(binaryPath)) {
-      const dir = path.dirname(binaryPath);
-      const harnessPath = harnessOpt ?? path.join(dir, names.harness);
-      if (!fileExists(harnessPath)) {
-        return {
-          source: "missing",
-          detail: `Linked server found but harness helper missing: ${harnessPath} (set harnessPath explicitly if it lives elsewhere)`,
-        };
-      }
+    if (isAntigravityCliName(binaryPath)) {
       return {
         source: "linked",
+        kind: "cli",
         executablePath: binaryPath,
-        harnessPath,
-        args,
-        detail: `Using linked Antigravity server: ${binaryPath}`,
+        detail: `Using linked Antigravity CLI: ${binaryPath}`,
       };
     }
-    if (harnessOpt && !fileExists(harnessOpt)) {
+    const dir = path.dirname(binaryPath);
+    const harnessPath = harnessOpt ?? path.join(dir, legacyNames.harness);
+    if (!fileExists(harnessPath)) {
       return {
         source: "missing",
-        detail: `Linked server found but configured harness helper missing: ${harnessOpt}`,
+        detail: `Linked legacy server found but harness helper missing: ${harnessPath} (set harnessPath explicitly, or link the modern agy CLI instead)`,
       };
     }
     return {
       source: "linked",
+      kind: "legacy",
       executablePath: binaryPath,
-      ...(harnessOpt ? { harnessPath: harnessOpt } : {}),
-      args,
-      detail: `Using linked Antigravity server: ${binaryPath}`,
+      harnessPath,
+      detail: `Using linked legacy Antigravity server: ${binaryPath}`,
     };
   }
 
   const home = os.homedir();
-  const platformArch = platformArchDir(process.platform, process.arch);
-
-  // 2. Takomi Code-managed runtime, read-only reuse.
+  const archDir = platformArchDir(platform, process.arch);
   const takomiCodeDir = config.takomiCodeDir ?? path.join(home, ".takomi-code");
-  const takomiCodeManaged = resolveManagedDir(
-    path.join(takomiCodeDir, "tools", "antigravity-acp", platformArch),
-    names,
-  );
-  if (takomiCodeManaged?.executablePath) {
-    return {
-      source: "takomi-code-managed",
-      ...takomiCodeManaged,
-      detail: `Reusing Takomi Code-managed Antigravity runtime: ${takomiCodeManaged.executablePath}`,
-    };
-  }
-
-  // 3. T3-managed runtime, read-only reuse (T3 owns updates/removal).
   const t3Dir = config.t3Dir ?? path.join(home, ".t3");
-  const t3Managed = resolveManagedDir(
-    path.join(t3Dir, "tools", "antigravity-acp", platformArch),
-    names,
-  );
-  if (t3Managed?.executablePath) {
-    return {
-      source: "t3-managed",
-      ...t3Managed,
-      detail: `Reusing T3-managed Antigravity runtime: ${t3Managed.executablePath}`,
-    };
-  }
+  const takomiDir = config.takomiDir ?? path.join(home, ".takomi");
+  const pathEnv = config.pathEnv ?? process.env.PATH ?? "";
 
-  // 4. PATH.
-  const onPath = findOnPath(names);
-  if (onPath) {
+  let incompatibleCliFallback: AntigravityBinaryResolution | undefined;
+  let legacyFallback: AntigravityBinaryResolution | undefined;
+  const considerManaged = (
+    dir: string,
+    source: "takomi-code-managed" | "t3-managed" | "takomi-managed",
+    label: string,
+  ): AntigravityBinaryResolution | undefined => {
+    const resolved = resolveManagedDir(
+      path.join(dir, "tools", "antigravity-acp", archDir),
+      platform,
+    );
+    if (!resolved) return undefined;
+    const result: AntigravityBinaryResolution = {
+      source,
+      kind: resolved.kind,
+      executablePath: resolved.executablePath,
+      ...(resolved.harnessPath ? { harnessPath: resolved.harnessPath } : {}),
+      ...(resolved.version ? { version: resolved.version } : {}),
+      detail: `Using ${label} Antigravity ${resolved.kind === "cli" ? "CLI" : "legacy runtime"}: ${resolved.executablePath}`,
+    };
+    if (resolved.kind === "cli") {
+      // Do not let an outdated < 1.5.1 managed CLI shadow a compatible PATH or later managed CLI.
+      if (resolved.version && !isCompatibleAntigravityVersion(resolved.version)) {
+        if (!incompatibleCliFallback) incompatibleCliFallback = result;
+        return undefined;
+      }
+      return result;
+    }
+    if (!legacyFallback) legacyFallback = result;
+    return undefined;
+  };
+
+  // 2a. Takomi Code managed CLI (read-only reuse).
+  const takomiCode = considerManaged(takomiCodeDir, "takomi-code-managed", "Takomi Code-managed");
+  if (takomiCode) return takomiCode;
+
+  // 2b. T3 Code managed CLI (read-only reuse).
+  const t3 = considerManaged(t3Dir, "t3-managed", "T3-managed");
+  if (t3) return t3;
+
+  // 2c. Modern `agy` / `antigravity` CLI on PATH.
+  const cliOnPath = findOnPath(cliExecutableNames(platform), pathEnv);
+  if (cliOnPath) {
     return {
       source: "path",
-      executablePath: onPath.executablePath,
-      ...(onPath.harnessPath ? { harnessPath: onPath.harnessPath } : {}),
-      args: acpArgsForBinary(onPath.executablePath),
-      detail: `Using Antigravity server from PATH: ${onPath.executablePath}`,
+      kind: "cli",
+      executablePath: cliOnPath,
+      detail: `Using Antigravity CLI from PATH: ${cliOnPath}`,
     };
   }
 
-  // 5. Takomi-managed fallback (installed on demand, never in ~/.gemini).
-  const takomiDir = config.takomiDir ?? path.join(home, ".takomi");
-  const takomiManaged = resolveManagedDir(
-    path.join(takomiDir, "tools", "antigravity-acp", platformArch),
-    names,
-  );
-  if (takomiManaged?.executablePath) {
-    return {
-      source: "takomi-managed",
-      ...takomiManaged,
-      detail: `Using Takomi-managed Antigravity runtime: ${takomiManaged.executablePath}`,
-    };
+  // 2d. Takomi managed CLI.
+  const takomi = considerManaged(takomiDir, "takomi-managed", "Takomi-managed");
+  if (takomi) return takomi;
+
+  // 3. Incompatible CLI or legacy fallback if no compatible modern CLI exists.
+  if (incompatibleCliFallback) return incompatibleCliFallback;
+  if (legacyFallback) return legacyFallback;
+
+  const legacyOnPath = findOnPath([legacyNames.executable], pathEnv);
+  if (legacyOnPath) {
+    const dir = path.dirname(legacyOnPath);
+    const harnessPath = path.join(dir, legacyNames.harness);
+    if (fileExists(harnessPath)) {
+      return {
+        source: "path",
+        kind: "legacy",
+        executablePath: legacyOnPath,
+        harnessPath,
+        detail: `Using legacy Antigravity server from PATH: ${legacyOnPath}`,
+      };
+    }
   }
 
   return {
     source: "missing",
     detail:
-      "No Antigravity server found. Link one via binaryPath (or ANTIGRAVITY_ACP_BIN), " +
-      `reuse the managed runtime at ${path.join(takomiCodeDir, "tools", "antigravity-acp")} or ${path.join(t3Dir, "tools", "antigravity-acp")}, ` +
-      `or install into ${path.join(takomiDir, "tools", "antigravity-acp")} from the ACP registry.`,
+      "No Antigravity CLI found. Install Antigravity CLI 1.5.1+ (`agy` on PATH), " +
+      "link a binary via binaryPath (or ANTIGRAVITY_ACP_BIN), " +
+      `or install via Takomi Code / T3 Code (${path.join(t3Dir, "tools", "antigravity-acp")}).`,
   };
 }
 
-/** Takomi-managed install root for a future download (mirrors Takomi Code / T3 layout). */
+/** Takomi-managed install root (mirrors T3 / Takomi Code layout). */
 export function takomiManagedDir(takomiDir?: string): string {
   const home = takomiDir ?? path.join(os.homedir(), ".takomi");
   return path.join(

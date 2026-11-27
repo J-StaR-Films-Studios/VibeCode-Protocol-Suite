@@ -3,13 +3,20 @@ import {
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
-  type Context,
   type Model,
   type SimpleStreamOptions,
+  type TextContent,
+  type ThinkingContent,
 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AcpError } from "./acp-client.ts";
-import { AcpSessionManager, debugTiming, type AcpSessionInfo } from "./acp-session.ts";
+import {
+  AcpSessionManager,
+  debugTiming,
+  type AcpPromptResult,
+  type AcpPromptUsage,
+  type AcpSessionInfo,
+} from "./acp-session.ts";
 import {
   persistCatalog,
   startupCatalog,
@@ -17,8 +24,16 @@ import {
   toPiModels,
   type CatalogEntry,
 } from "./catalog.ts";
-import { buildTurnPrompt, decidePromptMode } from "./prompt-mapper.ts";
+import {
+  buildTurnPromptBlocks,
+  decidePromptMode,
+  extractContextSystemPrompt,
+  getConversationMessages,
+  type PiTurnContext,
+} from "./prompt-mapper.ts";
 import type { AntigravityBinaryLinkConfig, AntigravityUiReporter } from "./types.ts";
+
+type StreamContentBlock = TextContent | ThinkingContent;
 
 function mapStopReason(acpStopReason: string): "stop" | "length" {
   switch (acpStopReason) {
@@ -37,9 +52,8 @@ function isAbortLike(error: unknown, signal?: AbortSignal): boolean {
 }
 
 /**
- * Token estimate for turns. The ACP server reports no usage, so this matches
- * Pi's own convention for usage-less providers (chars / 4). Costs stay zero,
- * which signals "unknown" rather than free.
+ * Fallback token estimate when a legacy ACP server reports no usage.
+ * Matches Pi's convention for usage-less providers (chars / 4).
  */
 export function estimateTurnUsage(promptText: string, outputText: string): {
   input: number;
@@ -51,6 +65,39 @@ export function estimateTurnUsage(promptText: string, outputText: string): {
   const input = Math.ceil(promptText.length / 4);
   const output = Math.ceil(outputText.length / 4);
   return { input, output, cacheRead: 0, cacheWrite: 0, totalTokens: input + output };
+}
+
+function toPiUsage(
+  realUsage: AcpPromptUsage | undefined,
+  promptText: string,
+  outputText: string,
+): {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning?: number;
+  totalTokens: number;
+} {
+  if (!realUsage) {
+    return estimateTurnUsage(promptText, outputText);
+  }
+  // Pi's Usage contract specifies `reasoning` as a subset of `output` (`reasoning <= output`).
+  const reasoning = realUsage.thoughtTokens;
+  const output =
+    reasoning !== undefined && reasoning > realUsage.outputTokens
+      ? realUsage.outputTokens + reasoning
+      : realUsage.outputTokens;
+  const componentSum =
+    realUsage.inputTokens + output + realUsage.cachedReadTokens + realUsage.cachedWriteTokens;
+  return {
+    input: realUsage.inputTokens,
+    output,
+    cacheRead: realUsage.cachedReadTokens,
+    cacheWrite: realUsage.cachedWriteTokens,
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    totalTokens: Math.max(realUsage.totalTokens, componentSum),
+  };
 }
 
 export class AntigravityProviderRuntime {
@@ -91,11 +138,16 @@ export class AntigravityProviderRuntime {
     return [...this.entries];
   }
 
-  /** Replace the catalog; returns true when the model list changed. */
+  getAgentVersion(): string | undefined {
+    return this.manager.getAgentVersion();
+  }
+
+  /** Replace the catalog; returns true when ids, display names, or context windows changed. */
   refreshCatalog(entries: CatalogEntry[], catalogFile?: string): boolean {
-    const before = this.entries.map((e) => e.id).join("\n");
-    const after = entries.map((e) => e.id).join("\n");
-    if (before === after) return false;
+    if (entries.length === 0) return false;
+    const fingerprint = (list: CatalogEntry[]) =>
+      list.map((e) => `${e.id}\u0000${e.name}\u0000${e.contextWindow ?? ""}`).join("\n");
+    if (fingerprint(this.entries) === fingerprint(entries)) return false;
     this.entries = entries;
     persistCatalog(entries, catalogFile);
     return true;
@@ -103,7 +155,7 @@ export class AntigravityProviderRuntime {
 
   stream(
     model: Model<Api>,
-    context: Context,
+    context: PiTurnContext,
     options?: SimpleStreamOptions,
   ): AssistantMessageEventStream {
     const stream = createAssistantMessageEventStream();
@@ -111,24 +163,23 @@ export class AntigravityProviderRuntime {
     (async () => {
       this.emitUi({ phase: "start", modelId: model.id });
       // The agent loop only forwards deltas to chat after a "start" event.
-      // Without it every delta is swallowed and the whole turn appears as one
-      // blob at done. Push first so "Working" streams immediately, even while
-      // the server is still cold-starting below.
+      // Push first so "Working" streams immediately, even while the server cold-starts.
       stream.push({ type: "start", partial: this.partialMessage(model, "") });
       let session: AcpSessionInfo | undefined;
       let releaseMain: (() => void) | undefined;
       let ephemeral = false;
 
       try {
+        const systemPrompt = extractContextSystemPrompt(context);
         // Prefer the conversational main session; concurrent calls (parallel
         // subagents) get their own ephemeral session on the same process.
-        const claim = this.manager.tryClaimMain();
+        const claim = this.manager.tryClaimMain(systemPrompt);
         if (claim) {
           const acquired = await claim;
           session = acquired.session;
           releaseMain = acquired.release;
         } else {
-          session = await this.manager.createEphemeral();
+          session = await this.manager.createEphemeral(systemPrompt);
           ephemeral = true;
         }
 
@@ -140,37 +191,89 @@ export class AntigravityProviderRuntime {
           // Catalog persistence and picker updates must not block the turn.
         }
 
-        // Pi thinking slider (options.reasoning) picks the ACP effort variant.
+        // Pi thinking slider (options.reasoning) sets `thought_level` (1.4/1.5+) or effort variant (legacy).
         await this.manager.setModel(session, model.id, options?.reasoning);
 
         const turn = this.turnCounts.get(session.sessionId) ?? 0;
-        // The ACP session only remembers bridged turns. When the user talked
-        // to another provider in between (model switching), catch the inner
-        // agent up with the missed slice instead of just the latest message.
-        const messageCount = Array.isArray(context.messages) ? context.messages.length : 0;
+        const messageCount = getConversationMessages(context).length;
         const mode = ephemeral
           ? "full"
           : decidePromptMode(messageCount, this.lastBridgedCounts.get(session.sessionId), turn, false);
-        const prompt =
-          mode === "full"
-            ? buildTurnPrompt(context, true)
-            : typeof mode === "object"
-              ? buildTurnPrompt(context, false, mode.catchupFrom)
-              : buildTurnPrompt(context, false);
-        this.turnCounts.set(session.sessionId, turn + 1);
-        this.lastBridgedCounts.set(session.sessionId, messageCount);
+        const promptBlocks = buildTurnPromptBlocks(context, {
+          isFirstTurn: mode === "full",
+          ...(typeof mode === "object" ? { catchupFrom: mode.catchupFrom } : {}),
+          omitSystemPrompt: Boolean(session.systemPromptAppended),
+          supportsImages: Boolean(session.promptCapabilities?.image),
+        });
+        const promptTextForFallback = promptBlocks
+          .filter((b): b is { type: "text"; text: string } => b.type === "text")
+          .map((b) => b.text)
+          .join("\n");
 
-        let fullText = "";
-        let fullThinking = "";
-        let thinkingStarted = false;
-        let thinkingEnded = false;
-        let textStarted = false;
-        const textIndex = () => (thinkingStarted ? 1 : 0);
-        // Keyed on thinkingStarted, not non-empty text: thinking_start must
-        // already carry the thinking block or the chat component has nothing
-        // to attach live deltas to, and everything appears as one end blob.
-        const partialWith = () =>
-          this.partialMessage(model, fullText, thinkingStarted ? fullThinking : undefined);
+        // Append-only block state so interleaved text / thinking / tool activity
+        // always keeps monotonic contentIndex values and never emits deltas after *_end.
+        const contentBlocks: StreamContentBlock[] = [];
+        let activeBlockIndex = -1;
+        let activeBlockKind: "thinking" | "text" | null = null;
+        const snapshotBlocks = (): StreamContentBlock[] =>
+          contentBlocks.map((block) => ({ ...block }));
+        const partialFromBlocks = () => this.partialMessageFromBlocks(model, snapshotBlocks());
+
+        const closeActiveBlock = () => {
+          if (activeBlockKind === null || activeBlockIndex < 0) return;
+          const block = contentBlocks[activeBlockIndex];
+          if (activeBlockKind === "thinking" && block?.type === "thinking") {
+            stream.push({
+              type: "thinking_end",
+              contentIndex: activeBlockIndex,
+              content: block.thinking,
+              partial: partialFromBlocks(),
+            });
+          } else if (activeBlockKind === "text" && block?.type === "text") {
+            stream.push({
+              type: "text_end",
+              contentIndex: activeBlockIndex,
+              content: block.text,
+              partial: partialFromBlocks(),
+            });
+          }
+          activeBlockKind = null;
+          activeBlockIndex = -1;
+        };
+
+        const appendBlock = (kind: "thinking" | "text", delta: string) => {
+          if (activeBlockKind !== kind) {
+            closeActiveBlock();
+            contentBlocks.push(
+              kind === "thinking" ? { type: "thinking", thinking: "" } : { type: "text", text: "" },
+            );
+            activeBlockIndex = contentBlocks.length - 1;
+            activeBlockKind = kind;
+            stream.push({
+              type: kind === "thinking" ? "thinking_start" : "text_start",
+              contentIndex: activeBlockIndex,
+              partial: partialFromBlocks(),
+            });
+          }
+          const current = contentBlocks[activeBlockIndex];
+          if (kind === "thinking" && current?.type === "thinking") {
+            current.thinking += delta;
+            stream.push({
+              type: "thinking_delta",
+              contentIndex: activeBlockIndex,
+              delta,
+              partial: partialFromBlocks(),
+            });
+          } else if (kind === "text" && current?.type === "text") {
+            current.text += delta;
+            stream.push({
+              type: "text_delta",
+              contentIndex: activeBlockIndex,
+              delta,
+              partial: partialFromBlocks(),
+            });
+          }
+        };
 
         const turnStarted = Date.now();
         let firstEventLogged = false;
@@ -182,96 +285,71 @@ export class AntigravityProviderRuntime {
         const unsubscribeText = this.manager.onText((sessionId, text) => {
           if (sessionId !== session!.sessionId) return;
           logFirstEvent("text");
-          if (!textStarted) {
-            textStarted = true;
-            if (thinkingStarted && !thinkingEnded) {
-              thinkingEnded = true;
-              stream.push({
-                type: "thinking_end",
-                contentIndex: 0,
-                content: fullThinking,
-                partial: partialWith(),
-              });
-            }
-            stream.push({ type: "text_start", contentIndex: textIndex(), partial: partialWith() });
-          }
-          fullText += text;
           this.emitUi({ phase: "streaming", modelId: model.id });
-          stream.push({
-            type: "text_delta",
-            contentIndex: textIndex(),
-            delta: text,
-            partial: partialWith(),
-          });
+          appendBlock("text", text);
         });
         const unsubscribeThought = this.manager.onThought((sessionId, text) => {
           if (sessionId !== session!.sessionId) return;
           logFirstEvent("thought");
-          if (!thinkingStarted) {
-            thinkingStarted = true;
-            stream.push({ type: "thinking_start", contentIndex: 0, partial: partialWith() });
-          }
-          fullThinking += text;
           this.emitUi({ phase: "thinking", modelId: model.id, message: text.slice(0, 120) });
-          stream.push({
-            type: "thinking_delta",
-            contentIndex: 0,
-            delta: text,
-            partial: partialWith(),
-          });
+          appendBlock("thinking", text);
         });
-        const pushThinkingLine = (line: string) => {
-          if (!thinkingStarted) {
-            thinkingStarted = true;
-            stream.push({ type: "thinking_start", contentIndex: 0, partial: partialWith() });
-          }
-          fullThinking += line;
-          stream.push({
-            type: "thinking_delta",
-            contentIndex: 0,
-            delta: line,
-            partial: partialWith(),
-          });
-        };
         const unsubscribeActivity = this.manager.onActivity((sessionId, message) => {
           if (sessionId !== session!.sessionId) return;
           logFirstEvent("activity");
           const phase = message.startsWith("plan") ? "plan" : "tool_activity";
           this.emitUi({ phase, modelId: model.id, message });
-          // Mirror into the thinking block so progress streams in chat, not
-          // just the footer. The inner agent's tool loops otherwise look like
-          // a hung turn. Labeled as tool activity, never as model reasoning.
-          pushThinkingLine(`\n[${phase === "plan" ? "plan" : "tool"}] ${message}`);
+          appendBlock("thinking", `\n[${phase === "plan" ? "plan" : "tool"}] ${message}`);
         });
 
         try {
-          const stopReason = await this.manager.prompt(session, prompt, options?.signal);
+          const rawPromptResult = (await this.manager.prompt(
+            session,
+            promptBlocks,
+            options?.signal,
+          )) as AcpPromptResult | string;
+          const stopReason =
+            typeof rawPromptResult === "string"
+              ? rawPromptResult
+              : rawPromptResult?.stopReason ?? "end_turn";
+          const realUsage =
+            typeof rawPromptResult === "string" ? undefined : rawPromptResult?.usage;
+
+          if (stopReason === "cancelled") {
+            throw new AcpError("Request was aborted");
+          }
+          // Antigravity 1.5 maps QUOTA_EXHAUSTED directly to stopReason === "refusal".
+          if (stopReason === "refusal") {
+            throw new AcpError("You have reached your Antigravity quota for this period.");
+          }
+
+          // Advance bridged turn bookkeeping only after the prompt completes cleanly,
+          // so a failed initial turn still sends full history on retry.
+          if (!ephemeral) {
+            this.turnCounts.set(session.sessionId, turn + 1);
+            this.lastBridgedCounts.set(session.sessionId, messageCount);
+          }
+
+          closeActiveBlock();
+          const finalBlocks: StreamContentBlock[] =
+            contentBlocks.length > 0 ? snapshotBlocks() : [{ type: "text", text: "" }];
+          const outputTextForFallback = finalBlocks
+            .map((b) => (b.type === "thinking" ? b.thinking : b.text))
+            .join("");
           const reason = mapStopReason(stopReason);
-          if (thinkingStarted && !thinkingEnded) {
-            stream.push({
-              type: "thinking_end",
-              contentIndex: 0,
-              content: fullThinking,
-              partial: partialWith(),
-            });
-          }
-          if (textStarted) {
-            stream.push({
-              type: "text_end",
-              contentIndex: textIndex(),
-              content: fullText,
-              partial: partialWith(),
-            });
-          }
+
           stream.push({
             type: "done",
             reason,
-            message: this.doneMessage(
+            message: this.doneMessageFromBlocks(
               model,
-              fullText,
+              finalBlocks,
               reason,
-              fullThinking ? fullThinking : undefined,
-              prompt,
+              promptTextForFallback,
+              outputTextForFallback,
+              realUsage,
+              session.currentThoughtLevel,
+              stopReason,
             ),
           });
           this.emitUi({ phase: "success", modelId: model.id });
@@ -305,7 +383,14 @@ export class AntigravityProviderRuntime {
 
   private baseMessage(
     model: Model<Api>,
-    usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number },
+    usage?: {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      reasoning?: number;
+      totalTokens: number;
+    },
   ): Omit<AssistantMessage, "content" | "stopReason"> {
     return {
       role: "assistant",
@@ -317,6 +402,7 @@ export class AntigravityProviderRuntime {
         output: usage?.output ?? 0,
         cacheRead: usage?.cacheRead ?? 0,
         cacheWrite: usage?.cacheWrite ?? 0,
+        ...(usage?.reasoning !== undefined ? { reasoning: usage.reasoning } : {}),
         totalTokens: usage?.totalTokens ?? 0,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
@@ -335,21 +421,34 @@ export class AntigravityProviderRuntime {
     };
   }
 
-  private doneMessage(
+  private partialMessageFromBlocks(
     model: Model<Api>,
-    fullText: string,
-    reason: "stop" | "length",
-    thinking?: string,
-    promptText?: string,
+    content: StreamContentBlock[],
   ): AssistantMessage {
-    const usage = estimateTurnUsage(promptText ?? "", fullText + (thinking ?? ""));
+    return {
+      ...this.baseMessage(model),
+      content,
+      stopReason: "stop",
+    };
+  }
+
+  private doneMessageFromBlocks(
+    model: Model<Api>,
+    content: StreamContentBlock[],
+    reason: "stop" | "length",
+    promptText: string,
+    outputText: string,
+    realUsage?: AcpPromptUsage,
+    providerThinkingLevel?: string,
+    rawStopReason?: string,
+  ): AssistantMessage {
+    const usage = toPiUsage(realUsage, promptText, outputText);
     return {
       ...this.baseMessage(model, usage),
-      content: [
-        ...(thinking !== undefined ? [{ type: "thinking", thinking } as const] : []),
-        { type: "text", text: fullText },
-      ],
+      content,
       stopReason: reason,
+      ...(providerThinkingLevel ? { providerThinkingLevel } : {}),
+      ...(rawStopReason ? { rawStopReason } : {}),
     };
   }
 

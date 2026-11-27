@@ -4,7 +4,7 @@ import type { AntigravityUiEvent } from "./types.ts";
 
 export function installAntigravityUiBridge(
   pi: ExtensionAPI,
-  runtime: AntigravityProviderRuntime
+  runtime: AntigravityProviderRuntime,
 ) {
   let activeCtx: ExtensionContext | undefined;
 
@@ -64,5 +64,9 @@ export function installAntigravityUiBridge(
 
   pi.on("turn_end", async (_event, ctx) => {
     setStatus(ctx, "antigravity ready");
+  });
+
+  pi.on("session_shutdown", async () => {
+    runtime.shutdown();
   });
 }

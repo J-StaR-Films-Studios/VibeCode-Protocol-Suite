@@ -2,7 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AcpClient, AcpError } from "./acp-client.ts";
-import { resolveAntigravityBinary, type AntigravityBinaryConfig } from "./binary.ts";
+import {
+  isCompatibleAntigravityVersion,
+  OPEN_MODEL_ACCESS_RELEASE,
+  resolveAntigravityBinary,
+  type AntigravityBinaryConfig,
+} from "./binary.ts";
+import type { AcpPromptBlock } from "./prompt-mapper.ts";
 import type { AntigravityBinaryLinkConfig } from "./types.ts";
 
 /**
@@ -23,25 +29,64 @@ export function debugTiming(phase: string, startedAt: number): void {
 }
 
 /**
- * Owns one ACP process and the sessions multiplexed over it.
+ * Owns one ACP process (`agy acp` or legacy server) and the sessions multiplexed over it.
  *
  * Tool policy is unlimited (explicit user decision): permission requests are
- * answered with the agent-preferred allow option, and the client advertises
- * no fs/terminal mediation so the agent uses its own tools directly. Both
- * main-agent turns and spawned subagents execute freely.
+ * answered with the agent-preferred allow option (except on cancelled sessions,
+ * which answer cancelled), and the client advertises no fs/terminal mediation
+ * so the agent uses its own tools directly.
  */
+
+export interface AcpSelectOption {
+  value: string;
+  name?: string;
+  description?: string;
+}
+
+export interface AcpConfigOption {
+  id: string;
+  name?: string;
+  category?: string;
+  type?: string;
+  currentValue?: unknown;
+  options?: Array<AcpSelectOption | { options: AcpSelectOption[] }>;
+}
+
+export interface AcpPromptCapabilities {
+  image?: boolean;
+  audio?: boolean;
+  embeddedContext?: boolean;
+}
+
+export interface AcpPromptUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedReadTokens: number;
+  cachedWriteTokens: number;
+  thoughtTokens?: number;
+  totalTokens: number;
+}
+
+export interface AcpPromptResult {
+  stopReason: string;
+  usage?: AcpPromptUsage;
+}
 
 export interface AcpSessionInfo {
   sessionId: string;
   modelConfigId: string;
   currentModel?: string;
-  configOptions: Array<{
-    id: string;
-    type?: string;
-    currentValue?: unknown;
-    options?: Array<{ value: string; name?: string } | { options: Array<{ value: string; name?: string }> }>;
-  }>;
+  configOptions: AcpConfigOption[];
   availableModels: Array<{ modelId: string; name: string }>;
+  thoughtLevelConfigId?: string;
+  currentThoughtLevel?: string;
+  availableThoughtLevels?: Array<{ value: string; name: string }>;
+  hasSeparateThoughtLevel?: boolean;
+  agentVersion?: string;
+  promptCapabilities?: AcpPromptCapabilities;
+  supportsSystemPromptAppend?: boolean;
+  systemPromptAppended?: boolean;
+  contextWindow?: number;
 }
 
 interface SessionUpdateNotification {
@@ -52,22 +97,55 @@ interface SessionUpdateNotification {
 export type SessionTextHandler = (sessionId: string, text: string) => void;
 export type SessionThoughtHandler = (sessionId: string, text: string) => void;
 export type SessionActivityHandler = (sessionId: string, message: string) => void;
+export type SessionConfigHandler = (sessionId: string, session: AcpSessionInfo) => void;
 
 const SIGN_IN_HINT =
-  "Sign in to Antigravity first (run `agy login`, or use T3 Code Settings > Providers > Antigravity) and retry.";
+  "Sign in to Antigravity first (run `agy acp --login` or `agy login`, or sign in via Takomi Code / T3 Code Settings > Providers > Antigravity) and retry.";
+const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
+const ACTIVITY_TEXT_LIMIT = 140;
 
-function isSignInError(error: unknown): boolean {
+export function isSignInError(error: unknown): boolean {
   if (!(error instanceof AcpError)) return false;
-  // T3 maps native auth failures to JSON-RPC -32000 (antigravityAuthSupport.ts).
-  return error.code === -32000 || /sign.?in|auth|login/i.test(error.message);
+  return (
+    error.code === -32000 ||
+    (error.code === -32603 && error.message.includes(NATIVE_CLI_NO_BROWSER_PREFIX)) ||
+    /sign.?in|auth|login/i.test(error.message)
+  );
 }
 
-const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+/**
+ * Prefer `terminal-login` when advertised: it reuses stored credentials without
+ * popping open a host browser on missing/expired tokens and returns -32000 cleanly.
+ */
+export function selectAuthMethodId(
+  authMethods: ReadonlyArray<{ id?: string }> | undefined,
+): string {
+  if (authMethods?.some((method) => method?.id === "terminal-login")) {
+    return "terminal-login";
+  }
+  return "oauth-personal";
+}
+
+export const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 function splitEffort(modelId: string): { base: string; effort?: string } {
   const match = modelId.match(/-(off|minimal|low|medium|high|xhigh|max)$/i);
   if (!match) return { base: modelId };
   return { base: modelId.slice(0, -match[0].length), effort: match[1].toLowerCase() };
+}
+
+/** True when a model list encodes effort levels as sibling IDs (`foo-low`, `foo-high`). */
+export function hasEffortSuffixedSiblings(modelIds: ReadonlyArray<string>): boolean {
+  const bases = new Map<string, number>();
+  for (const id of modelIds) {
+    const { base, effort } = splitEffort(id);
+    if (!effort) continue;
+    const key = base.toLowerCase();
+    const count = (bases.get(key) ?? 0) + 1;
+    if (count >= 2) return true;
+    bases.set(key, count);
+  }
+  return false;
 }
 
 function pickVariant(
@@ -85,14 +163,35 @@ function pickVariant(
   const want = effort.toLowerCase();
   const exact = candidates.find((c) => splitEffort(c).effort === want);
   if (exact) return exact;
-  const wantIdx = EFFORT_ORDER.indexOf(want);
+  const wantIdx = EFFORT_ORDER.indexOf(want as (typeof EFFORT_ORDER)[number]);
   if (wantIdx === -1) return candidates[0];
   const ranked = [...candidates].sort((a, b) => {
-    const ai = EFFORT_ORDER.indexOf(splitEffort(a).effort ?? "medium");
-    const bi = EFFORT_ORDER.indexOf(splitEffort(b).effort ?? "medium");
+    const ai = EFFORT_ORDER.indexOf((splitEffort(a).effort ?? "medium") as (typeof EFFORT_ORDER)[number]);
+    const bi = EFFORT_ORDER.indexOf((splitEffort(b).effort ?? "medium") as (typeof EFFORT_ORDER)[number]);
     return Math.abs(ai - wantIdx) - Math.abs(bi - wantIdx);
   });
   return ranked[0];
+}
+
+/** Map a requested Pi thinking level onto the closest available ACP `thought_level` option. */
+export function pickThoughtLevel(
+  available: ReadonlyArray<{ value: string }>,
+  effort: string | undefined,
+): string | undefined {
+  if (!effort || available.length === 0) return undefined;
+  const want = effort.toLowerCase();
+  const exact = available.find((o) => o.value.toLowerCase() === want);
+  if (exact) return exact.value;
+  const wantIdx = EFFORT_ORDER.indexOf(want as (typeof EFFORT_ORDER)[number]);
+  if (wantIdx === -1) return undefined;
+  const ranked = [...available].sort((a, b) => {
+    const ai = EFFORT_ORDER.indexOf(a.value.toLowerCase() as (typeof EFFORT_ORDER)[number]);
+    const bi = EFFORT_ORDER.indexOf(b.value.toLowerCase() as (typeof EFFORT_ORDER)[number]);
+    const ad = ai === -1 ? Number.MAX_SAFE_INTEGER : Math.abs(ai - wantIdx);
+    const bd = bi === -1 ? Number.MAX_SAFE_INTEGER : Math.abs(bi - wantIdx);
+    return ad - bd;
+  });
+  return ranked[0]?.value;
 }
 
 /** Prefer the stickiest allow option the agent offers. */
@@ -107,12 +206,9 @@ export function selectAllowOptionId(
   );
 }
 
-function extractModelOptions(configOptions: AcpSessionInfo["configOptions"]): Array<{
-  value: string;
-  name: string;
-}> {
-  const model = configOptions.find((o) => o.id === "model");
-  const raw = (model as { options?: unknown } | undefined)?.options;
+function flattenConfigSelectOptions(
+  raw: AcpConfigOption["options"],
+): Array<{ value: string; name: string }> {
   if (!Array.isArray(raw)) return [];
   const out: Array<{ value: string; name: string }> = [];
   for (const entry of raw as Array<Record<string, unknown>>) {
@@ -129,22 +225,161 @@ function extractModelOptions(configOptions: AcpSessionInfo["configOptions"]): Ar
   return out;
 }
 
+export function extractModelConfig(configOptions: AcpConfigOption[]): {
+  id: string;
+  currentValue?: string;
+  options: Array<{ value: string; name: string }>;
+} | undefined {
+  const option = configOptions.find(
+    (o) => (o.id === "model" || o.category === "model") && (o.type === undefined || o.type === "select"),
+  );
+  if (!option) return undefined;
+  return {
+    id: option.id,
+    ...(typeof option.currentValue === "string" ? { currentValue: option.currentValue } : {}),
+    options: flattenConfigSelectOptions(option.options),
+  };
+}
+
+/** Runtime 1.4/1.5+ reports thinking level as its own `thought_level` select option. */
+export function extractThoughtLevelConfig(configOptions: AcpConfigOption[]): {
+  id: string;
+  currentValue?: string;
+  options: Array<{ value: string; name: string }>;
+} | undefined {
+  const option = configOptions.find(
+    (o) =>
+      (o.category === "thought_level" ||
+        o.id === "thought_level" ||
+        (o.category === "thinking" && o.type === "select")) &&
+      (o.type === undefined || o.type === "select"),
+  );
+  if (!option) return undefined;
+  return {
+    id: option.id,
+    ...(typeof option.currentValue === "string" ? { currentValue: option.currentValue } : {}),
+    options: flattenConfigSelectOptions(option.options),
+  };
+}
+
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+}
+
+/** Parse per-turn usage from `session/prompt` result (Antigravity 1.5+). */
+export function normalizeAcpPromptUsage(raw: unknown): AcpPromptUsage | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as Record<string, unknown>;
+  const inputTokens = nonNegativeInt(record.inputTokens ?? record.input_tokens);
+  const outputTokens = nonNegativeInt(record.outputTokens ?? record.output_tokens);
+  const cachedReadTokens = nonNegativeInt(record.cachedReadTokens ?? record.cached_read_tokens) ?? 0;
+  const cachedWriteTokens = nonNegativeInt(record.cachedWriteTokens ?? record.cached_write_tokens) ?? 0;
+  const thoughtTokens = nonNegativeInt(record.thoughtTokens ?? record.thought_tokens);
+  const reportedTotal = nonNegativeInt(record.totalTokens ?? record.total_tokens);
+  if (inputTokens === undefined && outputTokens === undefined && reportedTotal === undefined) {
+    return undefined;
+  }
+  const input = inputTokens ?? 0;
+  const output = outputTokens ?? 0;
+  const componentSum = input + output + cachedReadTokens + cachedWriteTokens;
+  const totalTokens = reportedTotal !== undefined ? Math.max(reportedTotal, componentSum) : componentSum;
+  return {
+    inputTokens: input,
+    outputTokens: output,
+    cachedReadTokens,
+    cachedWriteTokens,
+    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
+    totalTokens,
+  };
+}
+
+/** Truncate safely without splitting a UTF-16 surrogate pair. */
+function boundUnicode(text: string, limit: number): string {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length <= limit) return compact;
+  const head = compact.slice(0, Math.max(1, limit - 1)).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${head}…`;
+}
+
+/**
+ * `agy` 1.5 reports its checklist as `Run update_steps` tool calls rather than
+ * native ACP `plan` updates. Convert those to plan activity, ignoring failed
+ * calls and omitting `skipped` steps.
+ */
+function formatUpdateStepsPlan(
+  record: Record<string, unknown>,
+  knownUpdateStepsCall = false,
+): string | null | undefined {
+  const title = typeof record.title === "string" ? record.title.trim() : "";
+  if (title !== "Run update_steps" && !knownUpdateStepsCall) return undefined;
+  if (record.status === "failed") return null;
+  const rawInput = record.rawInput;
+  if (!rawInput || typeof rawInput !== "object") return null;
+  const steps = (rawInput as { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) return null;
+  const activeSteps = steps.filter(
+    (s): s is { title: string; status?: string } =>
+      Boolean(s) &&
+      typeof s === "object" &&
+      typeof (s as { title?: unknown }).title === "string" &&
+      (s as { status?: unknown }).status !== "skipped",
+  );
+  if (activeSteps.length === 0) return null;
+  const inProgress = activeSteps.find((s) => s.status === "in_progress");
+  if (inProgress) return `plan: ${boundUnicode(inProgress.title, ACTIVITY_TEXT_LIMIT)}`;
+  const doneCount = activeSteps.filter((s) => s.status === "done" || s.status === "completed").length;
+  return `plan: ${doneCount}/${activeSteps.length} steps done`;
+}
+
+function extractToolPreview(record: Record<string, unknown>): string | undefined {
+  const rawInput = record.rawInput;
+  if (rawInput && typeof rawInput === "object") {
+    const input = rawInput as Record<string, unknown>;
+    for (const key of ["CommandLine", "command_line", "commandLine", "command"]) {
+      const value = input[key];
+      if (typeof value === "string" && value.trim()) {
+        return boundUnicode(value, 80);
+      }
+    }
+  }
+  const locations = record.locations;
+  if (Array.isArray(locations) && locations.length > 0) {
+    const first = locations[0] as Record<string, unknown> | undefined;
+    if (typeof first?.path === "string" && first.path.trim()) {
+      return boundUnicode(first.path, 80);
+    }
+  }
+  return undefined;
+}
+
 export class AcpSessionManager {
   private client?: AcpClient;
   private launched = false;
+  private initPromise?: Promise<void>;
+  private agentVersion?: string;
+  private promptCapabilities?: AcpPromptCapabilities;
+  private supportsSystemPromptAppend = false;
+  private authMethods: Array<{ id?: string }> = [];
   private mainSession?: AcpSessionInfo;
+  private sessions = new Map<string, AcpSessionInfo>();
   private mainInUse = false;
   private waiters: Array<() => void> = [];
   private textHandlers = new Set<SessionTextHandler>();
   private thoughtHandlers = new Set<SessionThoughtHandler>();
   private activityHandlers = new Set<SessionActivityHandler>();
+  private configHandlers = new Set<SessionConfigHandler>();
   private cancelledSessions = new Set<string>();
+  private updateStepsCallKeys = new Set<string>();
   private linkConfig: AntigravityBinaryLinkConfig & AntigravityBinaryConfig;
   private cwd: string;
 
   constructor(linkConfig: AntigravityBinaryLinkConfig = {}, cwd?: string) {
     this.linkConfig = linkConfig;
     this.cwd = cwd ?? process.cwd();
+  }
+
+  getAgentVersion(): string | undefined {
+    return this.agentVersion;
   }
 
   onText(handler: SessionTextHandler): () => void {
@@ -165,6 +400,13 @@ export class AcpSessionManager {
     this.activityHandlers.add(handler);
     return () => {
       this.activityHandlers.delete(handler);
+    };
+  }
+
+  onConfigUpdate(handler: SessionConfigHandler): () => void {
+    this.configHandlers.add(handler);
+    return () => {
+      this.configHandlers.delete(handler);
     };
   }
 
@@ -198,30 +440,107 @@ export class AcpSessionManager {
     }
   }
 
-  private ensureClient(): AcpClient {
-    if (this.client) return this.client;
+  private emitConfigUpdate(sessionId: string, session: AcpSessionInfo): void {
+    for (const handler of [...this.configHandlers]) {
+      try {
+        handler(sessionId, session);
+      } catch {
+        // Listener errors must not break streaming.
+      }
+    }
+  }
+
+  private handlePermissionRequest(params: unknown): { outcome: { outcome: "cancelled" } | { outcome: "selected"; optionId: string } } {
+    const record = (params ?? {}) as {
+      sessionId?: string;
+      options?: Array<{ optionId?: string; kind?: string }>;
+    };
+    // Answer late permission requests for cancelled turns as cancelled, never allow.
+    if (typeof record.sessionId === "string" && this.cancelledSessions.has(record.sessionId)) {
+      return { outcome: { outcome: "cancelled" } };
+    }
+    const optionId = selectAllowOptionId(record.options ?? []);
+    if (!optionId) return { outcome: { outcome: "cancelled" } };
+    return { outcome: { outcome: "selected", optionId } };
+  }
+
+  private ensureClient(): { client: AcpClient; binaryKind: "cli" | "legacy" } {
+    if (this.client && !this.client.exited) {
+      return { client: this.client, binaryKind: this.binaryKind ?? "cli" };
+    }
     const binary = resolveAntigravityBinary(this.linkConfig);
-    if (!binary.executablePath) {
+    if (!binary.executablePath || (binary.kind === "legacy" && !binary.harnessPath)) {
       throw new AcpError(`No Antigravity server available. ${binary.detail}`);
     }
+    const kind = binary.kind ?? "cli";
+    const geminiDir = this.linkConfig.geminiDir?.trim() || process.env.ANTIGRAVITY_ACP_GEMINI_DIR?.trim() || undefined;
+    const appDataDir = this.linkConfig.appDataDir?.trim() || process.env.ANTIGRAVITY_ACP_APP_DATA_DIR?.trim() || undefined;
     const client = AcpClient.launch({
       executablePath: binary.executablePath,
+      kind,
       ...(binary.harnessPath ? { harnessPath: binary.harnessPath } : {}),
-      ...(binary.args ? { args: binary.args } : {}),
+      ...(geminiDir ? { geminiDir } : {}),
+      ...(appDataDir ? { appDataDir } : {}),
       cwd: this.cwd,
     });
-    client.onNotification("session/update", (params) => this.onSessionUpdate(params));
-    // Unlimited policy: auto-allow every tool permission request.
-    client.onRequest("session/request_permission", (params) => {
-      const options = (params as { options?: Array<{ optionId?: string; kind?: string }> })?.options ?? [];
-      const optionId = selectAllowOptionId(options);
-      if (!optionId) return { outcome: { outcome: "cancelled" } };
-      return { outcome: { outcome: "selected", optionId } };
+    client.onExit(() => {
+      if (this.client === client) {
+        this.client = undefined;
+        this.launched = false;
+        this.initPromise = undefined;
+        this.mainSession = undefined;
+        this.sessions.clear();
+        this.cancelledSessions.clear();
+        this.updateStepsCallKeys.clear();
+      }
     });
+    client.onNotification("session/update", (params) => this.onSessionUpdate(params));
+    client.onRequest("session/request_permission", (params) => this.handlePermissionRequest(params));
     // Elicitation (questions with fixed choices): decline so the turn continues.
     client.onRequest("session/elicitation", () => ({ action: "decline" }));
     this.client = client;
-    return client;
+    this.binaryKind = kind;
+    return { client, binaryKind: kind };
+  }
+
+  private binaryKind?: "cli" | "legacy";
+
+  private applyConfigOptions(session: AcpSessionInfo, configOptions: AcpConfigOption[]): void {
+    // Merge partial config_option_update notifications by id so updates that carry
+    // only thought_level do not erase the existing model config option.
+    const incomingModel = extractModelConfig(configOptions);
+    const hadModel = extractModelConfig(session.configOptions) !== undefined;
+    if (!incomingModel && hadModel) {
+      const merged = [...session.configOptions];
+      for (const opt of configOptions) {
+        const idx = merged.findIndex((existing) => existing.id === opt.id);
+        if (idx >= 0) merged[idx] = opt;
+        else merged.push(opt);
+      }
+      session.configOptions = merged;
+    } else {
+      session.configOptions = configOptions;
+    }
+
+    const modelConfig = extractModelConfig(session.configOptions);
+    if (modelConfig) {
+      session.modelConfigId = modelConfig.id;
+      if (modelConfig.currentValue) session.currentModel = modelConfig.currentValue;
+      if (modelConfig.options.length > 0) {
+        session.availableModels = modelConfig.options.map((o) => ({ modelId: o.value, name: o.name }));
+      }
+    }
+    const thoughtConfig = extractThoughtLevelConfig(session.configOptions);
+    if (thoughtConfig) {
+      session.thoughtLevelConfigId = thoughtConfig.id;
+      session.currentThoughtLevel = thoughtConfig.currentValue;
+      session.availableThoughtLevels = thoughtConfig.options;
+      session.hasSeparateThoughtLevel = true;
+    } else if (incomingModel) {
+      session.thoughtLevelConfigId = undefined;
+      session.currentThoughtLevel = undefined;
+      session.availableThoughtLevels = undefined;
+    }
   }
 
   private onSessionUpdate(params: unknown): void {
@@ -252,10 +571,44 @@ export class AcpSessionManager {
       return;
     }
 
-    // Tool activity: surface as status text so turns no longer look stuck
-    // while the inner agent works. Pi still owns real tool execution.
+    if (update.sessionUpdate === "config_option_update") {
+      const configOptions = Array.isArray(update.configOptions)
+        ? (update.configOptions as AcpConfigOption[])
+        : undefined;
+      const session = this.sessions.get(sessionId);
+      if (session && configOptions) {
+        this.applyConfigOptions(session, configOptions);
+        this.emitConfigUpdate(sessionId, session);
+      }
+      return;
+    }
+
+    if (update.sessionUpdate === "usage_update") {
+      const size = nonNegativeInt(update.size);
+      const session = this.sessions.get(sessionId);
+      if (session && size && size > 0) {
+        session.contextWindow = size;
+      }
+      return;
+    }
+
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
       const record = update as Record<string, unknown>;
+      const toolCallId = typeof record.toolCallId === "string" ? record.toolCallId : "";
+      const callKey = toolCallId ? `${sessionId}\u0000${toolCallId}` : "";
+
+      // Convert `Run update_steps` tool calls (and their follow-up updates) into plan activity.
+      const isKnownUpdateSteps = Boolean(callKey && this.updateStepsCallKeys.has(callKey));
+      const planUpdate = formatUpdateStepsPlan(record, isKnownUpdateSteps);
+      if (planUpdate !== undefined) {
+        if (callKey) this.updateStepsCallKeys.add(callKey);
+        if (planUpdate) this.emitActivity(sessionId, planUpdate);
+        if (callKey && (record.status === "completed" || record.status === "failed")) {
+          this.updateStepsCallKeys.delete(callKey);
+        }
+        return;
+      }
+
       const nested = (record.toolCall ?? record.tool_call) as Record<string, unknown> | undefined;
       const nestedContent = (nested?.content ?? record.content) as
         | { type?: string; text?: string; title?: string }
@@ -275,54 +628,95 @@ export class AcpSessionManager {
         contentTitle ||
         "";
       const id =
-        (typeof record.toolCallId === "string" && record.toolCallId) ||
+        toolCallId ||
         (typeof nested?.toolCallId === "string" && nested.toolCallId) ||
         "";
-      const shortId =
-        id.length > 12 ? `${id.slice(0, 8)}…` : id;
-      const title = rawTitle || (shortId ? `tool ${shortId}` : "tool call");
+      const shortId = id.length > 12 ? `${id.slice(0, 8)}…` : id;
+      const title = rawTitle ? boundUnicode(rawTitle, 90) : shortId ? `tool ${shortId}` : "tool call";
+      const preview = extractToolPreview(record);
       const status =
         typeof record.status === "string" && record.status ? ` (${record.status})` : "";
-      this.emitActivity(sessionId, `${title}${status}`);
+      const detail = preview && !title.includes(preview) ? `${title}: ${preview}` : title;
+      this.emitActivity(sessionId, `${detail}${status}`);
       return;
     }
 
     if (update.sessionUpdate === "plan") {
       const record = update as Record<string, unknown>;
       const entries = Array.isArray(record.entries) ? record.entries : [];
-      const current = entries.find(
-        (e) => e && typeof e === "object" && (e as Record<string, unknown>).status === "in_progress",
-      ) as Record<string, unknown> | undefined;
-      const content = typeof current?.content === "string" ? current.content : undefined;
+      const nonSkipped = entries.filter(
+        (e) => e && typeof e === "object" && (e as Record<string, unknown>).status !== "skipped",
+      ) as Array<Record<string, unknown>>;
+      const current = nonSkipped.find((e) => e.status === "in_progress");
+      const content = typeof current?.content === "string" ? boundUnicode(current.content, ACTIVITY_TEXT_LIMIT) : undefined;
       this.emitActivity(sessionId, content ? `plan: ${content}` : "plan updated");
       return;
     }
   }
 
   private async initializeOnce(): Promise<void> {
-    if (this.launched) return;
+    if (this.launched && this.client && !this.client.exited) return;
+    if (this.initPromise) return this.initPromise;
+    const promise = this.runInitialize().finally(() => {
+      if (this.initPromise === promise) this.initPromise = undefined;
+    });
+    this.initPromise = promise;
+    return promise;
+  }
+
+  private async runInitialize(): Promise<void> {
+    if (this.launched && this.client && !this.client.exited) return;
     const bootStarted = Date.now();
-    const client = this.ensureClient();
+    const { client, binaryKind } = this.ensureClient();
     debugTiming("acp-spawn", bootStarted);
+    let initResult: Record<string, unknown> | undefined;
     try {
-      await client.request("initialize", {
+      initResult = (await client.request("initialize", {
         protocolVersion: 1,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
+          auth: { terminal: true },
         },
-        clientInfo: { name: "takomi-antigravity-provider", version: "1.0.0" },
-      });
+        clientInfo: { name: "takomi-antigravity-provider", version: "2.0.0" },
+      })) as Record<string, unknown> | undefined;
     } catch (error) {
-      if (isSignInError(error)) throw new AcpError(`Antigravity sign-in required. ${SIGN_IN_HINT}`, (error as AcpError).code);
+      if (isSignInError(error)) {
+        throw new AcpError(`Antigravity sign-in required. ${SIGN_IN_HINT}`, (error as AcpError).code);
+      }
       throw error;
     }
     debugTiming("acp-initialize", bootStarted);
-    // Personal Google account flow reuses the stored login; a no-op when
-    // tokens already exist. Never fail startup if the agent says otherwise —
-    // session/new will report authoritatively.
+
+    const agentInfo = initResult?.agentInfo as { version?: string } | undefined;
+    this.agentVersion = typeof agentInfo?.version === "string" ? agentInfo.version : undefined;
+
+    if (binaryKind === "cli" && this.agentVersion && !isCompatibleAntigravityVersion(this.agentVersion)) {
+      this.shutdown();
+      throw new AcpError(
+        `Antigravity CLI ${this.agentVersion} only serves allowlisted editors. Update agy to ${OPEN_MODEL_ACCESS_RELEASE.join(".")} or newer and retry.`,
+      );
+    }
+
+    const caps = initResult?.agentCapabilities as Record<string, unknown> | undefined;
+    const promptCaps = caps?.promptCapabilities as AcpPromptCapabilities | undefined;
+    this.promptCapabilities = promptCaps
+      ? {
+          image: promptCaps.image === true,
+          audio: promptCaps.audio === true,
+          embeddedContext: promptCaps.embeddedContext === true,
+        }
+      : undefined;
+
+    const meta = caps?._meta as { antigravity?: { systemPrompt?: { append?: unknown } } } | undefined;
+    this.supportsSystemPromptAppend = meta?.antigravity?.systemPrompt?.append === true;
+    this.authMethods = Array.isArray(initResult?.authMethods)
+      ? (initResult.authMethods as Array<{ id?: string }>)
+      : [];
+
+    const authMethodId = selectAuthMethodId(this.authMethods);
     try {
-      await client.request("authenticate", { methodId: "oauth-personal" }, 30_000);
+      await client.request("authenticate", { methodId: authMethodId }, 30_000);
     } catch {
       // Fall through; session/new is authoritative on auth state.
     }
@@ -330,57 +724,88 @@ export class AcpSessionManager {
     this.launched = true;
   }
 
-  private toSessionInfo(sessionId: string, result: Record<string, unknown>): AcpSessionInfo {
-    const configOptions = (Array.isArray(result.configOptions) ? result.configOptions : []) as AcpSessionInfo["configOptions"];
+  private toSessionInfo(
+    sessionId: string,
+    result: Record<string, unknown>,
+    systemPromptAppended: boolean,
+  ): AcpSessionInfo {
+    const configOptions = (Array.isArray(result.configOptions) ? result.configOptions : []) as AcpConfigOption[];
     const models = result.models as
       | { availableModels?: Array<{ modelId: string; name: string }>; currentModelId?: string }
       | undefined;
-    const availableModels = Array.isArray(models?.availableModels)
+    const legacyModels = Array.isArray(models?.availableModels)
       ? models!.availableModels.filter((m) => typeof m?.modelId === "string")
       : [];
-    const fromOptions = availableModels.length === 0 ? extractModelOptions(configOptions) : [];
+
+    const modelConfig = extractModelConfig(configOptions);
+    const thoughtConfig = extractThoughtLevelConfig(configOptions);
+    const useConfigOptions = Boolean(modelConfig && modelConfig.options.length > 0);
+
     return {
       sessionId,
-      modelConfigId: "model",
+      modelConfigId: modelConfig?.id ?? "model",
       currentModel:
-        typeof models?.currentModelId === "string" ? models.currentModelId : undefined,
+        (useConfigOptions ? modelConfig?.currentValue : undefined) ??
+        (typeof models?.currentModelId === "string" ? models.currentModelId : modelConfig?.currentValue),
       configOptions,
-      availableModels:
-        availableModels.length > 0
-          ? availableModels
-          : fromOptions.map((o) => ({ modelId: o.value, name: o.name })),
+      availableModels: useConfigOptions
+        ? modelConfig!.options.map((o) => ({ modelId: o.value, name: o.name }))
+        : legacyModels,
+      ...(thoughtConfig
+        ? {
+            thoughtLevelConfigId: thoughtConfig.id,
+            currentThoughtLevel: thoughtConfig.currentValue,
+            availableThoughtLevels: thoughtConfig.options,
+            hasSeparateThoughtLevel: true,
+          }
+        : {}),
+      ...(this.agentVersion ? { agentVersion: this.agentVersion } : {}),
+      ...(this.promptCapabilities ? { promptCapabilities: this.promptCapabilities } : {}),
+      supportsSystemPromptAppend: this.supportsSystemPromptAppend,
+      systemPromptAppended,
     };
   }
 
-  private async createSession(): Promise<AcpSessionInfo> {
+  private async createSession(systemPromptAppend?: string): Promise<AcpSessionInfo> {
     const turnStarted = Date.now();
     await this.initializeOnce();
-    const client = this.ensureClient();
+    const { client } = this.ensureClient();
+    const canAppend = Boolean(this.supportsSystemPromptAppend && systemPromptAppend?.trim());
+    const params: Record<string, unknown> = {
+      cwd: this.cwd,
+      mcpServers: [],
+      ...(canAppend
+        ? { _meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } } }
+        : {}),
+    };
     let result: unknown;
     try {
-      result = await client.request("session/new", { cwd: this.cwd, mcpServers: [] });
+      result = await client.request("session/new", params);
       debugTiming("acp-session-new", turnStarted);
     } catch (error) {
-      if (isSignInError(error)) throw new AcpError(`Antigravity sign-in required. ${SIGN_IN_HINT}`, (error as AcpError).code);
+      if (isSignInError(error)) {
+        throw new AcpError(`Antigravity sign-in required. ${SIGN_IN_HINT}`, (error as AcpError).code);
+      }
       throw error;
     }
     const record = (result ?? {}) as Record<string, unknown>;
     if (typeof record.sessionId !== "string") {
       throw new AcpError("ACP server returned a session without an id");
     }
-    return this.toSessionInfo(record.sessionId, record);
+    const session = this.toSessionInfo(record.sessionId, record, canAppend);
+    this.sessions.set(session.sessionId, session);
+    return session;
   }
 
   /** Main session for sequential turns (conversation continuity). */
-  async acquireMain(): Promise<{ session: AcpSessionInfo; release: () => void }> {
+  async acquireMain(systemPromptAppend?: string): Promise<{ session: AcpSessionInfo; release: () => void }> {
     while (this.mainInUse) {
       await new Promise<void>((resolve) => this.waiters.push(resolve));
     }
-    const claimed = this.tryClaimMain();
+    const claimed = this.tryClaimMain(systemPromptAppend);
     if (!claimed) {
-      // Lost a race with another claimant; wait our turn.
       await new Promise<void>((resolve) => this.waiters.push(resolve));
-      return this.acquireMain();
+      return this.acquireMain(systemPromptAppend);
     }
     return claimed;
   }
@@ -390,12 +815,14 @@ export class AcpSessionManager {
    * turn holds it — the caller should use an ephemeral session instead of
    * serializing parallel subagents behind a long turn.
    */
-  tryClaimMain(): Promise<{ session: AcpSessionInfo; release: () => void }> | undefined {
+  tryClaimMain(
+    systemPromptAppend?: string,
+  ): Promise<{ session: AcpSessionInfo; release: () => void }> | undefined {
     if (this.mainInUse) return undefined;
     this.mainInUse = true;
     return (async () => {
       try {
-        if (!this.mainSession) this.mainSession = await this.createSession();
+        if (!this.mainSession) this.mainSession = await this.createSession(systemPromptAppend);
         return { session: this.mainSession, release: () => this.releaseMain() };
       } catch (error) {
         this.releaseMain();
@@ -410,14 +837,22 @@ export class AcpSessionManager {
   }
 
   /** Ephemeral session for concurrent calls (e.g. parallel subagents). */
-  async createEphemeral(): Promise<AcpSessionInfo> {
-    return this.createSession();
+  async createEphemeral(systemPromptAppend?: string): Promise<AcpSessionInfo> {
+    return this.createSession(systemPromptAppend);
   }
 
   async closeSession(session: AcpSessionInfo): Promise<void> {
     if (this.mainSession?.sessionId === session.sessionId) return;
+    this.sessions.delete(session.sessionId);
+    this.cancelledSessions.delete(session.sessionId);
+    const prefix = `${session.sessionId}\u0000`;
+    for (const key of this.updateStepsCallKeys) {
+      if (key.startsWith(prefix)) this.updateStepsCallKeys.delete(key);
+    }
+    const client = this.client;
+    if (!client || client.exited) return;
     try {
-      await this.ensureClient().request("session/close", { sessionId: session.sessionId }, 15_000);
+      await client.request("session/close", { sessionId: session.sessionId }, 15_000);
     } catch {
       // Close is best-effort; dropping the id is sufficient.
     }
@@ -425,10 +860,7 @@ export class AcpSessionManager {
 
   async setModel(session: AcpSessionInfo, modelId: string, reasoning?: string): Promise<void> {
     let raw = modelId.replace(/^antigravity\//, "");
-    if (raw === "antigravity-default") return; // alias: keep agent's current selection
-    // Pi's thinking slider arrives as "model:high" (see modelWithThinking in
-    // the subagent engine) or via options.reasoning. ACP effort variants use
-    // a dash suffix ("base-high"), so translate before sending.
+    // Pi's thinking slider arrives as "model:high" or via options.reasoning.
     let requestedEffort: string | undefined;
     const colon = raw.match(/:(off|minimal|low|medium|high|xhigh|max)$/i);
     if (colon) {
@@ -436,14 +868,96 @@ export class AcpSessionManager {
       raw = raw.slice(0, -colon[0].length);
     }
     if (!requestedEffort && reasoning) requestedEffort = reasoning.toLowerCase();
+
+    const modelConfig = extractModelConfig(session.configOptions);
+    const hasSeparateThought = Boolean(
+      session.hasSeparateThoughtLevel || extractThoughtLevelConfig(session.configOptions),
+    );
+    const useModernPath = Boolean(
+      hasSeparateThought ||
+        (modelConfig &&
+          modelConfig.options.length > 0 &&
+          !hasEffortSuffixedSiblings(modelConfig.options.map((o) => o.value))),
+    );
+
+    if (useModernPath) {
+      let targetModel: string | undefined;
+      if (raw !== "antigravity-default") {
+        const knownModels = (modelConfig?.options ?? []).map((o) => o.value);
+        if (knownModels.includes(raw)) {
+          targetModel = raw;
+        } else {
+          // Support legacy suffixed model IDs (e.g. gemini-4-neon-high) against modern 1.5 base families.
+          const { base, effort } = splitEffort(raw);
+          if (effort && knownModels.includes(base)) {
+            targetModel = base;
+            if (!requestedEffort) requestedEffort = effort;
+          } else {
+            targetModel = raw;
+          }
+        }
+      }
+
+      if (targetModel && session.currentModel !== targetModel) {
+        try {
+          const result = (await this.ensureClient().client.request("session/set_config_option", {
+            sessionId: session.sessionId,
+            configId: session.modelConfigId,
+            value: targetModel,
+          })) as { configOptions?: AcpConfigOption[] } | undefined;
+          session.contextWindow = undefined;
+          if (Array.isArray(result?.configOptions)) {
+            this.applyConfigOptions(session, result.configOptions);
+          } else {
+            session.currentModel = targetModel;
+          }
+        } catch (error) {
+          throw new AcpError(
+            `Antigravity model '${targetModel}' is unavailable for this Google account. Select an available model. (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      }
+
+      // Apply separate `thought_level` config option when this model exposes one.
+      if (
+        requestedEffort &&
+        session.thoughtLevelConfigId &&
+        session.availableThoughtLevels?.length &&
+        (requestedEffort !== "off" ||
+          session.availableThoughtLevels.some((o) => o.value.toLowerCase() === "off"))
+      ) {
+        const targetLevel = pickThoughtLevel(session.availableThoughtLevels, requestedEffort);
+        if (targetLevel && session.currentThoughtLevel !== targetLevel) {
+          try {
+            const result = (await this.ensureClient().client.request("session/set_config_option", {
+              sessionId: session.sessionId,
+              configId: session.thoughtLevelConfigId,
+              value: targetLevel,
+            })) as { configOptions?: AcpConfigOption[] } | undefined;
+            if (Array.isArray(result?.configOptions)) {
+              this.applyConfigOptions(session, result.configOptions);
+            } else {
+              session.currentThoughtLevel = targetLevel;
+            }
+          } catch {
+            // Some models ignore unsupported thought levels; proceed with the model's current level.
+          }
+        }
+      }
+      return;
+    }
+
+    // Legacy runtime path (effort encoded in the model ID suffix).
+    if (raw === "antigravity-default") return;
     const resolved = this.resolveModelVariant(session, raw, requestedEffort);
     if (session.currentModel === resolved) return;
     try {
-      await this.ensureClient().request("session/set_config_option", {
+      await this.ensureClient().client.request("session/set_config_option", {
         sessionId: session.sessionId,
         configId: session.modelConfigId,
         value: resolved,
       });
+      session.contextWindow = undefined;
       session.currentModel = resolved;
     } catch (error) {
       throw new AcpError(
@@ -453,10 +967,7 @@ export class AcpSessionManager {
   }
 
   /**
-   * Resolve a requested Pi model id to a concrete ACP model value.
-   * Accepts grouped base ids ("gemini-3.8-flash"), full variant ids
-   * ("gemini-3.8-flash-high"), and legacy ":effort" suffixes. Unknown bases
-   * pass through unchanged so the server stays authoritative.
+   * Legacy variant resolution for older runtimes without a separate `thought_level` option.
    */
   private resolveModelVariant(
     session: AcpSessionInfo,
@@ -466,7 +977,6 @@ export class AcpSessionManager {
     const known = session.availableModels.map((m) => m.modelId);
     if (known.includes(raw)) {
       if (!requestedEffort) return raw;
-      // A full variant id plus an explicit effort: rebase onto the effort.
       const { base, effort } = splitEffort(raw);
       if (effort && effort.toLowerCase() === requestedEffort) return raw;
       const sibling = pickVariant(known, base, requestedEffort);
@@ -479,17 +989,23 @@ export class AcpSessionManager {
     return pickVariant(candidates, raw, requestedEffort) ?? raw;
   }
 
-  async prompt(session: AcpSessionInfo, text: string, signal?: AbortSignal): Promise<string> {
-    const client = this.ensureClient();
+  async prompt(
+    session: AcpSessionInfo,
+    input: string | AcpPromptBlock[],
+    signal?: AbortSignal,
+  ): Promise<AcpPromptResult> {
+    const { client } = this.ensureClient();
     this.cancelledSessions.delete(session.sessionId);
     if (signal?.aborted) {
       this.cancelledSessions.add(session.sessionId);
       throw new AcpError("Request was aborted before execution");
     }
+    const promptBlocks: AcpPromptBlock[] =
+      typeof input === "string" ? [{ type: "text", text: input }] : input;
     let onAbort: (() => void) | undefined;
     const resultPromise = client.request(
       "session/prompt",
-      { sessionId: session.sessionId, prompt: [{ type: "text", text }] },
+      { sessionId: session.sessionId, prompt: promptBlocks },
       0, // no client-side timeout; the turn ends when the agent replies
     );
     if (signal) {
@@ -504,9 +1020,16 @@ export class AcpSessionManager {
       signal.addEventListener("abort", onAbort, { once: true });
     }
     try {
-      const result = (await resultPromise) as { stopReason?: string };
-      void result?.stopReason;
-      return result?.stopReason ?? "end_turn";
+      const result = (await resultPromise) as { stopReason?: string; usage?: unknown } | undefined;
+      const stopReason = result?.stopReason ?? "end_turn";
+      if (stopReason === "cancelled" || signal?.aborted || this.cancelledSessions.has(session.sessionId)) {
+        throw new AcpError("Request was aborted");
+      }
+      const usage = normalizeAcpPromptUsage(result?.usage);
+      return {
+        stopReason,
+        ...(usage ? { usage } : {}),
+      };
     } catch (error) {
       if (signal?.aborted || this.cancelledSessions.has(session.sessionId)) {
         throw new AcpError("Request was aborted");
@@ -519,8 +1042,10 @@ export class AcpSessionManager {
 
   cancel(session: AcpSessionInfo): void {
     this.cancelledSessions.add(session.sessionId);
+    const client = this.client;
+    if (!client || client.exited) return;
     try {
-      this.ensureClient().notify("session/cancel", { sessionId: session.sessionId });
+      client.notify("session/cancel", { sessionId: session.sessionId });
     } catch {
       // Best-effort.
     }
@@ -534,7 +1059,11 @@ export class AcpSessionManager {
     this.client?.kill();
     this.client = undefined;
     this.launched = false;
+    this.initPromise = undefined;
     this.mainSession = undefined;
+    this.sessions.clear();
+    this.cancelledSessions.clear();
+    this.updateStepsCallKeys.clear();
   }
 
   private pumpWaiters(): void {

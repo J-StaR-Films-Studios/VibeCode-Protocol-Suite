@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import type { AcpSessionInfo } from "./acp-session.ts";
+import { extractModelConfig, hasEffortSuffixedSiblings, type AcpSessionInfo } from "./acp-session.ts";
 
 /**
  * Model catalog sourced from the live ACP session, not hardcoded.
@@ -15,16 +15,18 @@ import type { AcpSessionInfo } from "./acp-session.ts";
 export interface CatalogEntry {
   id: string;
   name: string;
-  /** Full ACP model ids collapsed into this group (effort variants). */
+  /** Full ACP model ids collapsed into this group (legacy effort variants). */
   variants?: string[];
-  /** Base ACP model id without the effort suffix, when grouped. */
+  /** Base ACP model id without the effort suffix, when grouped or from configOptions. */
   baseModelId?: string;
+  /** Context window size reported by the session (defaults to 1,000,000). */
+  contextWindow?: number;
 }
 
 /**
- * Effort suffixes exposed as separate ACP model ids (e.g.
+ * Effort suffixes exposed as separate ACP model ids on legacy runtimes (e.g.
  * gemini-3.8-flash-low / -medium / -high). Grouped into one Pi model so the
- * Pi thinking slider picks the variant instead of the picker list.
+ * Pi thinking slider picks the variant instead of cluttering the picker list.
  */
 export const EFFORT_SUFFIXES = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type EffortSuffix = (typeof EFFORT_SUFFIXES)[number];
@@ -45,15 +47,12 @@ export function resolveEffortVariant(
 ): string | undefined {
   if (variants.length === 0) return undefined;
   if (!effort || effort === "off") {
-    // "off" means the base model when one exists, else the first variant.
     const base = variants.find((v) => !parseEffort(v).effort);
     return base ?? variants[0];
   }
   const want = effort.toLowerCase();
   const exact = variants.find((v) => parseEffort(v).effort === want);
   if (exact) return exact;
-  // Fall back to the nearest effort step so medium still works on
-  // low/high-only families instead of failing the turn.
   const order = [...EFFORT_SUFFIXES];
   const wantIdx = order.indexOf(want as EffortSuffix);
   if (wantIdx === -1) return variants[0];
@@ -76,9 +75,53 @@ export function catalogPath(home = os.homedir()): string {
 }
 
 export function toCatalogEntries(session: AcpSessionInfo): CatalogEntry[] {
-  // Collect every known ACP model id first, then collapse effort variants
-  // (base-low / base-medium / base-high) into one Pi model per base so the
-  // Pi thinking slider picks the effort instead of the picker list.
+  const contextWindow =
+    typeof session.contextWindow === "number" && session.contextWindow > 0
+      ? session.contextWindow
+      : undefined;
+
+  // Modern Antigravity 1.4/1.5+ reports clean base model families in `configOptions`.
+  // Fall through to legacy grouping if a legacy server puts effort-suffixed siblings in `configOptions`.
+  const modelConfig = extractModelConfig(session.configOptions);
+  const useModernConfigOptions = Boolean(
+    modelConfig &&
+      modelConfig.options.length > 0 &&
+      (session.hasSeparateThoughtLevel ||
+        !hasEffortSuffixedSiblings(modelConfig.options.map((o) => o.value))),
+  );
+  if (useModernConfigOptions && modelConfig) {
+    const current = modelConfig.currentValue ?? session.currentModel;
+    const ordered: Array<{ value: string; name: string }> = [];
+    const seen = new Set<string>();
+    const names = new Set<string>();
+    const push = (value: string, name: string) => {
+      if (!value.trim() || seen.has(value)) return;
+      seen.add(value);
+      ordered.push({ value, name: name.trim() || value });
+    };
+    if (current) {
+      const currentOption = modelConfig.options.find((o) => o.value === current);
+      push(current, currentOption?.name ?? current);
+    }
+    for (const option of modelConfig.options) {
+      push(option.value, option.name);
+    }
+    return ordered.map((item) => {
+      // Disambiguate when two model IDs share a display label.
+      const label = names.has(item.name) ? `${item.name} (${item.value})` : item.name;
+      names.add(item.name);
+      const isCurrent = item.value === current;
+      return {
+        id: `antigravity/${item.value}`,
+        name: `Antigravity ${label}${isCurrent ? " (current)" : ""}`,
+        baseModelId: item.value,
+        ...(isCurrent && contextWindow ? { contextWindow } : {}),
+      };
+    });
+  }
+
+  // Legacy path: collect every known ACP model id and collapse effort suffixes
+  // (base-low / base-medium / base-high) into one Pi model per base.
   const seen = new Set<string>();
   const order: string[] = [];
   const display = new Map<string, string>();
@@ -91,7 +134,11 @@ export function toCatalogEntries(session: AcpSessionInfo): CatalogEntry[] {
   if (session.currentModel) {
     push(session.currentModel, session.currentModel);
   }
-  for (const model of session.availableModels) {
+  const legacyList =
+    session.availableModels.length > 0
+      ? session.availableModels
+      : (modelConfig?.options.map((o) => ({ modelId: o.value, name: o.name })) ?? []);
+  for (const model of legacyList) {
     push(model.modelId, model.name || model.modelId);
   }
 
@@ -119,15 +166,20 @@ export function toCatalogEntries(session: AcpSessionInfo): CatalogEntry[] {
         name: `Antigravity ${display.get(only) ?? only}${isCurrent ? " (current)" : ""}`,
         variants: [...group.variants],
         baseModelId: only,
+        ...(isCurrent && contextWindow ? { contextWindow } : {}),
       });
       continue;
     }
     const isCurrent = group.variants.includes(session.currentModel ?? "");
+    const cleanLabel = group.label
+      .replace(/\s*\((?:off|minimal|low|medium|high|xhigh|max)\)$/i, "")
+      .replace(/-(?:off|minimal|low|medium|high|xhigh|max)$/i, "");
     entries.push({
       id: `antigravity/${group.base}`,
-      name: `Antigravity ${group.label.replace(/-(off|minimal|low|medium|high|xhigh|max)$/i, "")}${isCurrent ? " (current)" : ""}`,
+      name: `Antigravity ${cleanLabel}${isCurrent ? " (current)" : ""}`,
       variants: [...group.variants],
       baseModelId: group.base,
+      ...(isCurrent && contextWindow ? { contextWindow } : {}),
     });
   }
   return entries;
@@ -141,7 +193,7 @@ export function toPiModels(entries: CatalogEntry[]): Model<Api>[] {
     input: ["text", "image"],
     // Costs are unknown until measured; zeros signal "unknown", not free.
     cost: { ...ZERO_COST },
-    contextWindow: 1_000_000,
+    contextWindow: entry.contextWindow ?? 1_000_000,
     maxTokens: 64_000,
     api: "antigravity-acp" as Api,
     provider: "antigravity",
@@ -154,7 +206,13 @@ export function loadPersistedCatalog(catalogFile = catalogPath()): CatalogEntry[
   try {
     const raw = fs.readFileSync(catalogFile, "utf8");
     const parsed = JSON.parse(raw) as {
-      models?: Array<{ id?: string; name?: string; variants?: unknown; baseModelId?: unknown }>;
+      models?: Array<{
+        id?: string;
+        name?: string;
+        variants?: unknown;
+        baseModelId?: unknown;
+        contextWindow?: unknown;
+      }>;
     };
     if (!Array.isArray(parsed.models) || parsed.models.length === 0) return undefined;
     const entries: CatalogEntry[] = [];
@@ -166,6 +224,9 @@ export function loadPersistedCatalog(catalogFile = catalogPath()): CatalogEntry[
         if (variants.length > 0) entry.variants = variants;
       }
       if (typeof m.baseModelId === "string") entry.baseModelId = m.baseModelId;
+      if (typeof m.contextWindow === "number" && m.contextWindow > 0) {
+        entry.contextWindow = m.contextWindow;
+      }
       entries.push(entry);
     }
     return entries.length > 0 ? entries : undefined;

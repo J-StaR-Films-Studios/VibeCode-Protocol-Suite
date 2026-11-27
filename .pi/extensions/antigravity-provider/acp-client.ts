@@ -1,18 +1,23 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import type { AntigravityBinaryKind } from "./binary.ts";
 
 /**
- * Minimal ND-JSON JSON-RPC 2.0 client for ACP agents.
+ * Minimal ND-JSON JSON-RPC 2.0 client for ACP agents (`agy acp` and legacy servers).
  *
- * Mirrors the wire format T3's effect-acp uses (`RpcSerialization.ndJsonRpc()`):
- * one JSON object per line on stdio, `{ jsonrpc: "2.0", id, method, params }`
+ * Uses one JSON object per line on stdio: `{ jsonrpc: "2.0", id, method, params }`
  * out, `{ jsonrpc: "2.0", id, result | error }` back, plus inbound requests
  * (e.g. `session/request_permission`) and notifications (`session/update`).
  */
 
 export interface AcpSpawnOptions {
   executablePath: string;
+  kind?: AntigravityBinaryKind;
   harnessPath?: string;
-  args?: string[];
+  geminiDir?: string;
+  appDataDir?: string;
+  extraArgs?: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
 }
@@ -28,6 +33,122 @@ export type AcpRequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
 const REQUEST_TIMEOUT_MS = 120_000;
 const MAX_STDERR_BYTES = 64 * 1024;
+/** Fake loopback SSH_CONNECTION injected by older T3 / Takomi Code hosts. */
+const FAKE_SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
+
+const STRIPPED_ENV_KEYS = new Set([
+  "AGY_ACP_FORCE_FILE_STORAGE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+  "AGY_CLI_DISABLE_AUTO_UPDATE",
+  "ANTIGRAVITY_AGENTAPI_EXE",
+  "ANTIGRAVITY_APP_DATA_DIR",
+  "ANTIGRAVITY_SOURCE_METADATA",
+  "BROWSER",
+  "ELECTRON_RUN_AS_NODE",
+  // An inherited Crashpad pipe whose owner exited makes Electron-as-Node spam stderr.
+  "CHROME_CRASHPAD_PIPE_NAME",
+]);
+
+function isHostInjectedGeminiHome(value: string): boolean {
+  const normalized = value.replaceAll("\\", "/").toLowerCase();
+  return normalized.includes("/providers/antigravity/");
+}
+
+/**
+ * Build a clean environment for spawning `agy acp` (or a legacy ACP server).
+ *
+ * Strips host-leaked T3/Takomi Code variables (`T3_ACP_*`, `T3CODE_*`, fake
+ * loopback `SSH_CONNECTION`, inherited private `GEMINI_HOME`, Electron crashpad
+ * pipes, parent `ANTIGRAVITY_*` metadata) that break nested `agy acp` sessions.
+ * Disables CLI auto-update with `"true"` (not `"1"`, which `agy` ignores).
+ */
+export function buildAntigravitySpawnEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  options: Pick<AcpSpawnOptions, "kind" | "harnessPath" | "geminiDir"> = {},
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  const explicitGeminiDir = options.geminiDir?.trim();
+
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    if (STRIPPED_ENV_KEYS.has(upper)) continue;
+    if (upper.startsWith("T3_ACP_") || upper.startsWith("T3CODE_")) continue;
+    if (upper === "SSH_CONNECTION" && value.trim() === FAKE_SSH_CONNECTION) continue;
+    if (upper === "GEMINI_HOME" && (explicitGeminiDir || isHostInjectedGeminiHome(value))) continue;
+    env[key] = value;
+  }
+
+  // `agy`'s docs require `"true"` (not `"1"`) to disable self-updates.
+  env.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
+
+  if (explicitGeminiDir) {
+    const resolvedDir = path.resolve(explicitGeminiDir);
+    env.GEMINI_HOME = resolvedDir;
+    // Antigravity 1.5.16+ stores Google sign-ins in the global OS keyring unless
+    // file token storage is forced for isolated profiles.
+    env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
+    env.AGY_ACP_FORCE_FILE_STORAGE = "1";
+  }
+
+  if (options.kind === "legacy" && options.harnessPath) {
+    env.ANTIGRAVITY_HARNESS_PATH = options.harnessPath;
+  }
+
+  return env;
+}
+
+export function buildAntigravitySpawnArgs(
+  options: Pick<AcpSpawnOptions, "kind" | "geminiDir" | "appDataDir" | "extraArgs">,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const kind = options.kind ?? "cli";
+  if (kind === "legacy") {
+    return [...(platform === "linux" ? ["--uid="] : []), ...(options.extraArgs ?? [])];
+  }
+  const args = ["acp"];
+  const geminiDir = options.geminiDir?.trim();
+  if (geminiDir) {
+    args.push("--gemini-dir", path.resolve(geminiDir));
+  }
+  const appDataDir = options.appDataDir?.trim();
+  if (appDataDir) {
+    args.push("--app-data-dir", appDataDir);
+  }
+  if (options.extraArgs?.length) {
+    args.push(...options.extraArgs);
+  }
+  return args;
+}
+
+function quoteCmdToken(value: string): string {
+  // Double-quote for cmd.exe /d /s /c with windowsVerbatimArguments: true.
+  const escaped = value.replace(/"/g, '""');
+  return /[\s&|<>^()!%"]/.test(value) || value.length === 0 ? `"${escaped}"` : escaped;
+}
+
+/**
+ * Resolve spawn command + args safely across platforms.
+ * On Windows, Node 20+/24 rejects direct `spawn()` of `.cmd`/`.bat` with
+ * `shell: false` (EINVAL, CVE-2024-27980). Invoke `cmd.exe /d /s /c` explicitly
+ * with `windowsVerbatimArguments: true` to avoid DEP0190 and handle paths with spaces.
+ */
+export function resolveSpawnCommand(
+  executablePath: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  comspec?: string,
+): { command: string; args: string[]; windowsVerbatimArguments: boolean } {
+  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(executablePath)) {
+    const commandLine = `"${[executablePath, ...args].map(quoteCmdToken).join(" ")}"`;
+    return {
+      command: comspec || process.env.ComSpec || "cmd.exe",
+      args: ["/d", "/s", "/c", commandLine],
+      windowsVerbatimArguments: true,
+    };
+  }
+  return { command: executablePath, args, windowsVerbatimArguments: false };
+}
 
 export class AcpError extends Error {
   readonly code?: number;
@@ -44,41 +165,76 @@ export class AcpClient {
   private pending = new Map<number, PendingRequest>();
   private notificationHandlers = new Map<string, Set<AcpNotificationHandler>>();
   private requestHandlers = new Map<string, AcpRequestHandler>();
+  private stdoutDecoder = new StringDecoder("utf8");
   private stdoutBuffer = "";
   private stderrTail = "";
   private stderrBytes = 0;
   private killed = false;
+  private hasExited = false;
   private exitCode: number | null = null;
+  private exitSignal: NodeJS.Signals | null = null;
   private exitListeners = new Set<(code: number | null) => void>();
 
   private constructor(child: ChildProcess) {
     this.child = child;
+    child.stdin?.on("error", () => {
+      // Suppress uncaught EPIPE so the process exit listener reports the real failure.
+    });
     child.stdout?.on("data", (data: Buffer) => this.onStdout(data));
+    child.stdout?.on("end", () => this.flushStdout());
     child.stderr?.on("data", (data: Buffer) => this.onStderr(data));
-    child.on("error", (err) => this.failAllPending(new AcpError(`ACP process error: ${err.message}`)));
-    child.on("exit", (code) => {
-      this.exitCode = code;
-      for (const listener of this.exitListeners) listener(code);
+    child.on("error", (err) => {
+      this.markExited(null, null);
+      this.failAllPending(new AcpError(`ACP process error: ${err.message}`));
+    });
+    child.on("exit", (code, signal) => {
+      this.markExited(code, signal);
       if (!this.killed) {
+        const detail = signal ? `signal ${signal}` : `code ${code}`;
         this.failAllPending(
           new AcpError(
-            `ACP server exited with code ${code}. Stderr: ${this.stderrTail.slice(-300) || "none"}`,
+            `ACP server exited with ${detail}. Stderr: ${this.stderrTail.slice(-300) || "none"}`,
           ),
         );
       }
     });
   }
 
+  private markExited(code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.hasExited) return;
+    this.hasExited = true;
+    this.exitCode = code;
+    this.exitSignal = signal;
+    for (const listener of [...this.exitListeners]) {
+      try {
+        listener(code);
+      } catch {
+        // Exit listener errors must not break teardown.
+      }
+    }
+  }
+
   static launch(options: AcpSpawnOptions): AcpClient {
-    const args = options.args ?? (process.platform === "linux" ? ["--uid="] : []);
-    const child = spawn(options.executablePath, args, {
+    const kind: AntigravityBinaryKind =
+      options.kind ?? (options.harnessPath ? "legacy" : "cli");
+    const rawArgs = buildAntigravitySpawnArgs({
+      kind,
+      ...(options.geminiDir ? { geminiDir: options.geminiDir } : {}),
+      ...(options.appDataDir ? { appDataDir: options.appDataDir } : {}),
+      ...(options.extraArgs ? { extraArgs: options.extraArgs } : {}),
+    });
+    const env = buildAntigravitySpawnEnv(options.env ?? process.env, {
+      kind,
+      ...(options.harnessPath ? { harnessPath: options.harnessPath } : {}),
+      ...(options.geminiDir ? { geminiDir: options.geminiDir } : {}),
+    });
+    const resolved = resolveSpawnCommand(options.executablePath, rawArgs);
+    const child = spawn(resolved.command, resolved.args, {
       shell: false,
+      ...(resolved.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       stdio: ["pipe", "pipe", "pipe"],
       cwd: options.cwd ?? process.cwd(),
-      env: {
-        ...(options.env ?? process.env),
-        ...(options.harnessPath ? { ANTIGRAVITY_HARNESS_PATH: options.harnessPath } : {}),
-      },
+      env,
     });
     return new AcpClient(child);
   }
@@ -87,9 +243,13 @@ export class AcpClient {
     return this.child.pid;
   }
 
+  get exited(): boolean {
+    return this.hasExited;
+  }
+
   onExit(listener: (code: number | null) => void): () => void {
     this.exitListeners.add(listener);
-    if (this.exitCode !== null) listener(this.exitCode);
+    if (this.hasExited) listener(this.exitCode);
     return () => {
       this.exitListeners.delete(listener);
     };
@@ -145,6 +305,7 @@ export class AcpClient {
 
   kill(): void {
     this.killed = true;
+    this.hasExited = true;
     for (const [, pending] of this.pending) {
       if (pending.timer) clearTimeout(pending.timer);
       pending.reject(new AcpError("ACP client shut down"));
@@ -166,29 +327,55 @@ export class AcpClient {
   }
 
   private write(message: unknown): void {
+    if (this.hasExited) {
+      const detail = this.exitSignal ? `signal ${this.exitSignal}` : `code ${this.exitCode}`;
+      throw new AcpError(
+        `ACP server already exited (${detail}). Stderr: ${this.stderrTail.slice(-300) || "none"}`,
+      );
+    }
     if (!this.child.stdin?.writable) {
       throw new AcpError("ACP server stdin is not writable (process may have exited)");
     }
     this.child.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
-  private onStdout(data: Buffer): void {
-    this.stdoutBuffer += data.toString("utf8");
-    let newline: number;
-    while ((newline = this.stdoutBuffer.indexOf("\n")) !== -1) {
-      const line = this.stdoutBuffer.slice(0, newline).trim();
-      this.stdoutBuffer = this.stdoutBuffer.slice(newline + 1);
-      if (!line) continue;
-      let message: Record<string, unknown>;
-      try {
-        message = JSON.parse(line) as Record<string, unknown>;
-      } catch {
-        // Non-JSON stdout (e.g. the Google sign-in URL prefix T3 filters).
-        // Keep it out of the protocol stream; it stays in stderrTail context.
-        continue;
-      }
+  private processLine(rawLine: string): void {
+    const line = rawLine.trim();
+    if (!line) return;
+    let message: Record<string, unknown>;
+    try {
+      message = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      // Non-JSON stdout (e.g. a Google sign-in URL prefix). Skip so it cannot break JSON-RPC framing.
+      return;
+    }
+    if (message && typeof message === "object") {
       this.dispatch(message);
     }
+  }
+
+  private onStdout(data: Buffer): void {
+    if (!this.stdoutDecoder) this.stdoutDecoder = new StringDecoder("utf8");
+    this.stdoutBuffer += this.stdoutDecoder.write(data);
+    let start = 0;
+    let newline: number;
+    while ((newline = this.stdoutBuffer.indexOf("\n", start)) !== -1) {
+      this.processLine(this.stdoutBuffer.slice(start, newline));
+      start = newline + 1;
+    }
+    if (start > 0) {
+      this.stdoutBuffer = this.stdoutBuffer.slice(start);
+    }
+  }
+
+  private flushStdout(): void {
+    if (!this.stdoutDecoder) return;
+    const tail = this.stdoutDecoder.end();
+    if (tail) this.stdoutBuffer += tail;
+    if (this.stdoutBuffer.trim()) {
+      this.processLine(this.stdoutBuffer);
+    }
+    this.stdoutBuffer = "";
   }
 
   private onStderr(data: Buffer): void {
@@ -207,7 +394,7 @@ export class AcpClient {
       const pending = this.pending.get(message.id as number);
       if (!pending) return;
       this.pending.delete(message.id as number);
-      clearTimeout(pending.timer);
+      if (pending.timer) clearTimeout(pending.timer);
       if ("error" in message && message.error !== undefined) {
         const err = message.error as { code?: number; message?: string };
         pending.reject(
@@ -222,26 +409,41 @@ export class AcpClient {
     if (typeof message.method === "string" && "id" in message && message.id !== undefined) {
       const handler = this.requestHandlers.get(message.method);
       if (!handler) {
-        this.write({
-          jsonrpc: "2.0",
-          id: message.id,
-          error: { code: -32601, message: `Method not found: ${message.method}` },
-        });
+        try {
+          this.write({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32601, message: `Method not found: ${message.method}` },
+          });
+        } catch {
+          // Ignore write failures if the process already exited.
+        }
         return;
       }
       void Promise.resolve()
         .then(() => handler(message.params))
         .then(
-          (result) => this.write({ jsonrpc: "2.0", id: message.id, result: result ?? {} }),
-          (error) =>
-            this.write({
-              jsonrpc: "2.0",
-              id: message.id,
-              error: {
-                code: -32603,
-                message: error instanceof Error ? error.message : String(error),
-              },
-            }),
+          (result) => {
+            try {
+              this.write({ jsonrpc: "2.0", id: message.id, result: result ?? {} });
+            } catch {
+              // Ignore write failures if the process already exited.
+            }
+          },
+          (error) => {
+            try {
+              this.write({
+                jsonrpc: "2.0",
+                id: message.id,
+                error: {
+                  code: -32603,
+                  message: error instanceof Error ? error.message : String(error),
+                },
+              });
+            } catch {
+              // Ignore write failures if the process already exited.
+            }
+          },
         );
       return;
     }
@@ -262,7 +464,7 @@ export class AcpClient {
 
   private failAllPending(error: Error): void {
     for (const [, pending] of this.pending) {
-      clearTimeout(pending.timer);
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(error);
     }
     this.pending.clear();
