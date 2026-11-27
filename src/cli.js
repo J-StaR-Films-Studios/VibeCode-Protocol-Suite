@@ -65,6 +65,7 @@ program
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
   .option('--server <name>', 'Computer-use: reuse a compatible server from user-level Pi mcp.json')
   .option('--codex-cli <path>', 'Computer-use: use an explicit Codex .exe or codex.js path')
+  .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
   .option('--dry-run', 'Preview the install plan without writing files')
   .option('-y, --yes', 'Apply without confirmation prompts')
   .option('--json', 'Output machine-readable JSON')
@@ -83,6 +84,7 @@ const skillsCmd = program
   .description('Browse, add, remove, or sync Agent Skills across harnesses')
   .option('--for <harnesses>', 'Target specific harness(es) as per-harness overrides')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
+  .option('-f, --force', 'Replace colliding or locally modified Takomi skills')
   .option('--dry-run', 'Preview changes without writing files')
   .option('-y, --yes', 'Confirm removals without prompting')
   .option('--json', 'Output machine-readable JSON')
@@ -102,6 +104,7 @@ skillsCmd
   .description('Add bundled skills, presets (core, all), category:<id>, or GitHub repos (owner/repo or URL)')
   .option('--for <harnesses>', 'Apply only to specific harness(es) as overrides')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
+  .option('-f, --force', 'Replace colliding or locally modified Takomi skills')
   .option('--dry-run', 'Preview changes without writing files')
   .option('-y, --yes', 'Apply without confirmation prompts')
   .option('--json', 'Output machine-readable JSON')
@@ -113,6 +116,7 @@ skillsCmd
   .description('Remove skills globally, or exclude them from specific harness(es) with --for')
   .option('--for <harnesses>', 'Exclude only for specific harness(es)')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
+  .option('-f, --force', 'Remove even locally modified Takomi-owned skills')
   .option('--dry-run', 'Preview changes without writing files')
   .option('-y, --yes', 'Apply without confirmation prompts')
   .option('--json', 'Output machine-readable JSON')
@@ -123,6 +127,7 @@ skillsCmd
   .description('Set skills to a preset: core, all, or none')
   .option('--for <harnesses>', 'Apply preset as overrides for specific harness(es)')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
+  .option('-f, --force', 'Replace or remove colliding and locally modified Takomi skills')
   .option('--dry-run', 'Preview changes without writing files')
   .option('-y, --yes', 'Apply without confirmation prompts')
   .option('--json', 'Output machine-readable JSON')
@@ -133,6 +138,7 @@ skillsCmd
   .description('Reconcile ~/.takomi/skills to linked (or specified) harnesses')
   .option('--for <harnesses>', 'Sync specific harness(es) and link them')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
+  .option('-f, --force', 'Replace colliding or locally modified Takomi skills')
   .option('--dry-run', 'Preview changes without writing files')
   .option('--json', 'Output machine-readable JSON')
   .action((_options, cmd) => runSkillsSyncCommand(cmd.optsWithGlobals(), { version: VERSION }));
@@ -156,6 +162,7 @@ piCmd
   .option('--pi-ext <list>', 'Bundled Pi extensions: core, all, none, or comma-separated IDs')
   .option('--pi-features <list>', 'Optional external Pi packs: recommended, all, none, or comma-separated IDs')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
+  .option('-f, --force', 'Overwrite locally modified Takomi extensions')
   .option('--dry-run', 'Preview without writing files')
   .option('-y, --yes', 'Apply without confirmation prompts')
   .option('--json', 'Output machine-readable JSON')
@@ -190,6 +197,7 @@ piCmd
   .description('Update Pi CLI, enabled Takomi extensions, and Pi-managed packages')
   .option('--skip-cli', 'Do not run global Pi CLI npm update')
   .option('--skip-packages', 'Do not run `pi update --extensions`')
+  .option('-f, --force', 'Overwrite locally modified Takomi extensions')
   .option('--json', 'Output machine-readable JSON')
   .action((_options, cmd) => runPiUpdateCommand(cmd.optsWithGlobals(), { version: VERSION }));
 
@@ -236,6 +244,7 @@ program
   .option('--no-cli', 'Skip upgrading the global takomi CLI package')
   .option('--skip-pi-cli', 'Skip upgrading the global Pi CLI package')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
+  .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
   .option('--json', 'Output machine-readable JSON')
   .action((target, options) => runRefreshCommand(target, options, { version: VERSION }));
 
@@ -243,6 +252,7 @@ program
   .command('__refresh-installed [target]', { hidden: true })
   .option('--skip-pi-cli', 'Skip upgrading the global Pi CLI package')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
+  .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
   .option('--json', 'Output machine-readable JSON')
   .action((target, options) => runRefreshInstalledCommand(target, options, { version: VERSION }));
 

@@ -187,6 +187,58 @@ export async function promptCustomSkillSelection(initialSelected = [], options =
   return [...selected].sort();
 }
 
+export function summarizePreservedSkills(syncResult) {
+  if (!syncResult) return { total: 0, manualCount: 0, modifiedCount: 0, summary: '' };
+  let manualCount = syncResult.store?.preservedManual?.length || 0;
+  let modifiedCount = syncResult.store?.preservedModified?.length || 0;
+  const parts = [];
+
+  for (const h of Object.values(syncResult.harnesses || {})) {
+    const hm = h.preservedManual?.length || 0;
+    const hmod = h.preservedModified?.length || 0;
+    manualCount += hm;
+    modifiedCount += hmod;
+    if (hm + hmod > 0) parts.push(`${h.name}: ${hm + hmod}`);
+  }
+
+  const storePreserved = (syncResult.store?.preservedManual?.length || 0) + (syncResult.store?.preservedModified?.length || 0);
+  if (storePreserved > 0) parts.unshift(`Store: ${storePreserved}`);
+
+  return {
+    total: manualCount + modifiedCount,
+    manualCount,
+    modifiedCount,
+    summary: parts.join(', '),
+  };
+}
+
+export async function promptSkillConflictResolution(syncResult) {
+  const info = summarizePreservedSkills(syncResult);
+  if (info.total === 0) return 'keep';
+
+  const response = await prompts({
+    type: 'select',
+    name: 'action',
+    message: `Found ${info.total} colliding/modified Takomi skill(s) (${info.summary}). How should Takomi handle them?`,
+    choices: [
+      {
+        title: 'Leave as is (keep existing files untouched)',
+        value: 'keep',
+        description: 'Only sync non-colliding skills; keep local edits and manual copies.',
+      },
+      {
+        title: 'Overwrite with fresh Takomi skills',
+        value: 'overwrite',
+        description: 'Replace colliding/modified Takomi skills with fresh links/copies. Unrelated custom skills stay untouched.',
+      },
+    ],
+    initial: 0,
+  });
+
+  if (!response.action) return null;
+  return response.action;
+}
+
 /**
  * Plans or applies store + linked-harness skill reconciliation using the unified
  * state model (shared skills + per-harness add/exclude overrides).
@@ -195,6 +247,7 @@ export async function syncStateSkillsToHarnesses(state, options = {}) {
   const {
     harnessIds = state.harnesses.linked,
     dryRun = false,
+    force = false,
     syncMode = normalizeSyncMode(process.env.TAKOMI_HARNESS_SYNC_MODE || state.syncMode || 'auto'),
     pruneStore = true,
   } = options;
@@ -203,6 +256,7 @@ export async function syncStateSkillsToHarnesses(state, options = {}) {
   const storeResult = await reconcileStoreSkills(state, neededStoreSkills, {
     dryRun,
     prune: pruneStore,
+    force,
   });
 
   const storeDir = getStoreSkillsDir();
@@ -223,6 +277,7 @@ export async function syncStateSkillsToHarnesses(state, options = {}) {
       prune: true,
       linkMode: syncMode,
       dryRun,
+      force,
       pendingInStore: dryRun ? [...storeResult.added, ...storeResult.updated] : null,
     });
 

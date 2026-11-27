@@ -23,6 +23,7 @@ export async function runRefreshInstalledCommand(target = 'all', options = {}, {
           {
             skipCli: Boolean(options.skipPiCli),
             skipPackages: Boolean(options.skipPackages),
+            force: Boolean(options.force),
             json: Boolean(options.json),
           },
           { version, state, saveState: false, emitJson: false },
@@ -46,6 +47,7 @@ export async function runRefreshInstalledCommand(target = 'all', options = {}, {
         out.skills = await syncStateSkillsToHarnesses(state, {
           harnessIds: state.harnesses.linked,
           dryRun: false,
+          force: Boolean(options.force),
         });
         if (!out.skills.ok) out.ok = false;
 
@@ -112,6 +114,7 @@ export async function runRefreshCommand(target = 'all', options = {}, { version 
   const extraArgs = [];
   if (options.skipPiCli) extraArgs.push('--skip-pi-cli');
   if (options.skipPackages) extraArgs.push('--skip-packages');
+  if (options.force) extraArgs.push('--force');
   if (options.json) extraArgs.push('--json');
   process.exitCode = runUpdatedTakomi(normalized, undefined, { extraArgs, json: Boolean(options.json) });
 }

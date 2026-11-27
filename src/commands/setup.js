@@ -49,7 +49,9 @@ import {
   parseCsvList,
   printJson,
   promptCustomSkillSelection,
+  promptSkillConflictResolution,
   requireInteractiveOrFlags,
+  summarizePreservedSkills,
   syncStateSkillsToHarnesses,
   withSpinner,
 } from './common.js';
@@ -144,6 +146,8 @@ function printInstallPlan(plan) {
       if (h.added.length) changes.push(pc.green(`+${h.added.length}`));
       if (h.updated.length) changes.push(pc.cyan(`~${h.updated.length}`));
       if (h.removed.length) changes.push(pc.yellow(`-${h.removed.length}`));
+      const preservedCount = (h.preservedManual?.length || 0) + (h.preservedModified?.length || 0);
+      if (preservedCount) changes.push(pc.yellow(`${preservedCount} preserved`));
       if (!changes.length) changes.push(pc.dim('up to date'));
       console.log(`    ${h.name.padEnd(14)} ${h.effectiveCount} total (${changes.join(', ')}) -> ${pc.dim(h.targetPath)}`);
     }
@@ -460,18 +464,52 @@ export async function runSetupCommand(target, options = {}, { version = 'unknown
     previewState.syncMode = syncMode;
   }
 
-  const piPreview = configurePi
-    ? await reconcilePiHarness(previewState, selectedPiExtensions, { version, dryRun: true, deselectedIds: deselectedPiExtensions })
+  let forcePi = Boolean(options.force);
+  let forceSkills = Boolean(options.force);
+
+  let piPreview = configurePi
+    ? await reconcilePiHarness(previewState, selectedPiExtensions, { version, dryRun: true, force: forcePi, deselectedIds: deselectedPiExtensions })
     : null;
   const piFeaturePreview = configurePi && Array.isArray(selectedPiFeatures)
     ? await reconcilePiOptionalFeatures(selectedPiFeatures, { dryRun: true })
     : null;
-  const skillsPreview = configureSkills
-    ? await syncStateSkillsToHarnesses(previewState, { harnessIds: selectedHarnessIds, dryRun: true, syncMode })
+  let skillsPreview = configureSkills
+    ? await syncStateSkillsToHarnesses(previewState, { harnessIds: selectedHarnessIds, dryRun: true, force: forceSkills, syncMode })
     : null;
+
+  if (interactive && !options.dryRun) {
+    if (configurePi && !forcePi && piPreview?.preservedModified?.length) {
+      const piChoice = await prompts({
+        type: 'select',
+        name: 'action',
+        message: `Found ${piPreview.preservedModified.length} locally modified Takomi Pi extension(s) (${piPreview.preservedModified.join(', ')}). How should Takomi handle them?`,
+        choices: [
+          { title: 'Leave as is (keep local edits)', value: 'keep' },
+          { title: 'Overwrite with bundled Takomi extensions', value: 'overwrite' },
+        ],
+        initial: 0,
+      });
+      if (!piChoice.action) return null;
+      if (piChoice.action === 'overwrite') {
+        forcePi = true;
+        piPreview = await reconcilePiHarness(previewState, selectedPiExtensions, { version, dryRun: true, force: true, deselectedIds: deselectedPiExtensions });
+      }
+    }
+
+    if (configureSkills && !forceSkills && summarizePreservedSkills(skillsPreview).total > 0) {
+      const skillChoice = await promptSkillConflictResolution(skillsPreview);
+      if (!skillChoice) return null;
+      if (skillChoice === 'overwrite') {
+        forceSkills = true;
+        skillsPreview = await syncStateSkillsToHarnesses(previewState, { harnessIds: selectedHarnessIds, dryRun: true, force: true, syncMode });
+      }
+    }
+  }
 
   const plan = {
     dryRun: Boolean(options.dryRun),
+    forcePi,
+    forceSkills,
     configurePi,
     configureSkills,
     piCliInstalled: piCli.installed,
@@ -543,7 +581,7 @@ export async function runSetupCommand(target, options = {}, { version = 'unknown
 
       const piResult = await withSpinner(
         'Reconciling Takomi Pi extensions...',
-        () => reconcilePiHarness(lockedState, plan.piExtensions, { version, dryRun: false, deselectedIds: deselectedPiExtensions }),
+        () => reconcilePiHarness(lockedState, plan.piExtensions, { version, dryRun: false, force: forcePi, deselectedIds: deselectedPiExtensions }),
         { silent: Boolean(options.json) },
       );
       const validation = await validatePiHarnessInstall(piResult.desired);
@@ -609,6 +647,7 @@ export async function runSetupCommand(target, options = {}, { version = 'unknown
         () => syncStateSkillsToHarnesses(lockedState, {
           harnessIds: selectedHarnessIds,
           dryRun: false,
+          force: forceSkills,
           syncMode,
         }),
         { silent: Boolean(options.json) },
@@ -618,15 +657,25 @@ export async function runSetupCommand(target, options = {}, { version = 'unknown
 
       if (!options.json) {
         console.log(pc.cyan('\nSynced skills'));
+        let sawPreserved = false;
         for (const h of Object.values(skillsResult.harnesses)) {
           if (!h.ok) {
             console.log(pc.red(`  x ${h.name}: ${h.error}`));
           } else {
             const method = h.linked ? `${h.linked} linked, ${h.copied} copied` : `${h.copied} copied`;
             console.log(pc.green(`  + ${h.name.padEnd(14)} ${h.effectiveCount} skills (${method}) -> ${pc.dim(h.targetPath)}`));
-            if (h.preservedManual.length) console.log(pc.yellow(`      preserved manual: ${h.preservedManual.join(', ')}`));
-            if (h.preservedModified.length) console.log(pc.yellow(`      preserved modified: ${h.preservedModified.join(', ')}`));
+            if (h.preservedManual.length) {
+              sawPreserved = true;
+              console.log(pc.yellow(`      preserved manual: ${h.preservedManual.join(', ')}`));
+            }
+            if (h.preservedModified.length) {
+              sawPreserved = true;
+              console.log(pc.yellow(`      preserved modified: ${h.preservedModified.join(', ')}`));
+            }
           }
+        }
+        if (sawPreserved && !forceSkills) {
+          console.log(pc.dim('  Tip: run `takomi skills sync --force` to replace preserved colliding or modified Takomi skills.'));
         }
       }
     }

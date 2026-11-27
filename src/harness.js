@@ -185,6 +185,7 @@ export async function syncSkillsList(storeSkillsDir, targetPath, skillNames, opt
     prune = true,
     linkMode = 'auto',
     dryRun = false,
+    force = false,
     pendingInStore = null,
   } = options;
   const pendingSet = pendingInStore ? new Set(pendingInStore) : null;
@@ -236,7 +237,7 @@ export async function syncSkillsList(storeSkillsDir, targetPath, skillNames, opt
           continue;
         }
         const currentHash = await hashPath(dest);
-        if (currentHash && currentHash === ownedEntry.hash) {
+        if (force || (currentHash && currentHash === ownedEntry.hash)) {
           if (!dryRun) await fs.remove(dest);
           delete nextOwned[item];
           removed.push(item);
@@ -261,18 +262,18 @@ export async function syncSkillsList(storeSkillsDir, targetPath, skillNames, opt
       const destStat = await fs.lstat(dest).catch(() => null);
       if (destStat) {
         const currentHash = await hashPath(dest);
-        if (preserveManual && !previous) {
+        if (!force && preserveManual && !previous) {
           preservedManual.push(item);
           continue;
         }
-        if (previous?.hash && currentHash && currentHash !== previous.hash) {
+        if (!force && previous?.hash && currentHash && currentHash !== previous.hash) {
           preservedModified.push(item);
           continue;
         }
 
         const alreadyLinked = (linkMode === 'symlink' || linkMode === 'auto') && await isSymlinkToTarget(dest, src);
         const alreadySameCopy = srcExists && linkMode === 'copy' && !destStat.isSymbolicLink() && (await hashPath(src)) === currentHash;
-        if (alreadyLinked || alreadySameCopy) {
+        if (!force && (alreadyLinked || alreadySameCopy)) {
           unchanged.push(item);
           if (alreadyLinked) linked++;
           else copied++;

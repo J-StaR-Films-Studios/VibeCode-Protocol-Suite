@@ -197,15 +197,42 @@ export async function runPiExtensionsCommand(options = {}, { version = 'unknown'
   const targetIds = response.extensions;
   const deselectedIds = baselineChecked.filter((id) => !targetIds.includes(id));
 
-  const preview = await reconcilePiHarness(state, targetIds, {
+  let effectiveForce = Boolean(options.force);
+  let preview = await reconcilePiHarness(state, targetIds, {
     version,
     dryRun: true,
-    force: Boolean(options.force),
+    force: effectiveForce,
     deselectedIds,
   });
   if (options.dryRun) {
     printPiReconcileSummary(preview);
     return preview;
+  }
+
+  if (!effectiveForce && !options.yes && preview.preservedModified.length) {
+    const choice = await prompts({
+      type: 'select',
+      name: 'action',
+      message: `Found ${preview.preservedModified.length} locally modified Takomi extension(s) (${preview.preservedModified.join(', ')}). How should Takomi handle them?`,
+      choices: [
+        { title: 'Leave as is (keep local edits)', value: 'keep' },
+        { title: 'Overwrite with bundled Takomi extensions', value: 'overwrite' },
+      ],
+      initial: 0,
+    });
+    if (!choice.action) {
+      console.log(pc.dim('Cancelled. No extensions were changed.\n'));
+      return null;
+    }
+    if (choice.action === 'overwrite') {
+      effectiveForce = true;
+      preview = await reconcilePiHarness(state, targetIds, {
+        version,
+        dryRun: true,
+        force: true,
+        deselectedIds,
+      });
+    }
   }
 
   if (preview.removed.length && !options.yes) {
@@ -227,7 +254,7 @@ export async function runPiExtensionsCommand(options = {}, { version = 'unknown'
     const res = await reconcilePiHarness(lockedState, targetIds, {
       version,
       dryRun: false,
-      force: Boolean(options.force),
+      force: effectiveForce,
       deselectedIds,
     });
     const val = await validatePiHarnessInstall(res.desired);
@@ -374,7 +401,7 @@ export async function runPiUpdateCommand(options = {}, { version = 'unknown', st
 
     const reconciled = await withSpinner(
       'Reconciling Takomi Pi extensions...',
-      () => reconcilePiHarness(state, desired, { version, dryRun: false }),
+      () => reconcilePiHarness(state, desired, { version, dryRun: false, force: Boolean(options.force) }),
       { silent: quiet },
     );
     const validation = await validatePiHarnessInstall(reconciled.desired);

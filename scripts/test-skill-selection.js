@@ -113,8 +113,9 @@ try {
   assert.equal(await fs.pathExists(path.join(map.cursor.targets.skills, 'frontend-ui')), true, 'cursor override add must sync');
   assert.equal(await fs.pathExists(path.join(map.cursor.targets.skills, 'babysit-pr')), false, 'cursor override exclude must omit skill');
 
-  // Modifying an owned skill prevents pruning on deselection
+  // Modifying an owned skill prevents pruning on deselection without --force
   await fs.appendFile(path.join(sharedSkillPath('sync-docs'), 'SKILL.md'), '\nmanual edit');
+  await fs.outputFile(path.join(sharedSkillPath('my-unrelated-skill'), 'SKILL.md'), 'custom user skill');
   const pruneSync = await harness.syncSkillsList(
     stateMod.getStoreSkillsDir(),
     map.pi.targets.skills,
@@ -122,9 +123,22 @@ try {
     { owned: piSync.owned, preserveManual: true, prune: true, linkMode: 'copy' },
   );
   assert.equal(await fs.pathExists(sharedSkillPath('git-commit-generation')), false, 'unmodified owned skill must be pruned');
-  assert.equal(await fs.pathExists(sharedSkillPath('sync-docs')), true, 'modified owned skill must be preserved');
-  assert.equal(await fs.pathExists(sharedSkillPath('takomi')), true, 'manual collision must be preserved');
+  assert.equal(await fs.pathExists(sharedSkillPath('sync-docs')), true, 'modified owned skill must be preserved without --force');
+  assert.equal(await fs.pathExists(sharedSkillPath('takomi')), true, 'manual collision must be preserved without --force');
   assert.deepEqual(pruneSync.preservedModified, ['sync-docs']);
+
+  // --force replaces colliding manual skills and prunes modified Takomi-owned skills while leaving unrelated user skills untouched
+  const forceSync = await harness.syncSkillsList(
+    stateMod.getStoreSkillsDir(),
+    map.pi.targets.skills,
+    ['takomi'],
+    { owned: pruneSync.owned, preserveManual: true, prune: true, linkMode: 'copy', force: true },
+  );
+  assert.equal(await fs.pathExists(sharedSkillPath('sync-docs')), false, '--force must prune modified deselected Takomi-owned skill');
+  assert.notEqual(await fs.readFile(path.join(sharedSkillPath('takomi'), 'SKILL.md'), 'utf8'), 'manual takomi collision', '--force must replace colliding Takomi skill');
+  assert.equal(await fs.readFile(path.join(sharedSkillPath('my-unrelated-skill'), 'SKILL.md'), 'utf8'), 'custom user skill', '--force must never touch unrelated custom skills');
+  assert.deepEqual(forceSync.preservedManual, []);
+  assert.deepEqual(forceSync.preservedModified, []);
 
   // 4. Legacy manifest auto-migration (S6 + S9: includes installed.skills, read-only until write)
   const legacyHome = path.join(tempRoot, 'legacy-takomi');

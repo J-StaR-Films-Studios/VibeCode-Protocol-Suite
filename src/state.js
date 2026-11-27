@@ -348,7 +348,7 @@ export async function resolveSkillPreset(preset) {
  * Remote/manual skills in ~/.takomi/skills/ are preserved untouched.
  */
 export async function reconcileStoreSkills(state, neededSkills, options = {}) {
-  const { dryRun = false, prune = true } = options;
+  const { dryRun = false, prune = true, force = false } = options;
   const storeDir = getStoreSkillsDir();
   const bundledSet = new Set(await listBundledSkillNames());
   const needed = uniqueSorted(neededSkills);
@@ -377,7 +377,7 @@ export async function reconcileStoreSkills(state, neededSkills, options = {}) {
         continue;
       }
       const currentHash = await hashPath(dest);
-      if (currentHash && currentHash === ownedEntry.hash) {
+      if (force || (currentHash && currentHash === ownedEntry.hash)) {
         if (!dryRun) await fs.remove(dest);
         delete nextOwned[name];
         removed.push(name);
@@ -402,16 +402,16 @@ export async function reconcileStoreSkills(state, neededSkills, options = {}) {
 
     if (destStat) {
       const currentHash = await hashPath(dest);
-      if (!previous) {
+      if (!force && !previous) {
         preservedManual.push(name);
         continue;
       }
-      if (previous.hash && currentHash && currentHash !== previous.hash) {
+      if (!force && previous?.hash && currentHash && currentHash !== previous.hash) {
         preservedModified.push(name);
         continue;
       }
       const srcHash = await hashPath(src);
-      if (srcHash && currentHash && srcHash === currentHash) {
+      if (!force && srcHash && currentHash && srcHash === currentHash) {
         continue;
       }
       if (!dryRun) {

@@ -26,7 +26,9 @@ import {
   isInteractiveTerminal,
   printJson,
   promptCustomSkillSelection,
+  promptSkillConflictResolution,
   requireInteractiveOrFlags,
+  summarizePreservedSkills,
   syncStateSkillsToHarnesses,
   withSpinner,
 } from './common.js';
@@ -57,10 +59,11 @@ function ensureLinkedHarnesses(state, explicitIds = null) {
   return state.harnesses.linked;
 }
 
-function printSkillsSyncOutcome(syncResult, { dryRun = false } = {}) {
+function printSkillsSyncOutcome(syncResult, { dryRun = false, force = false } = {}) {
   if (dryRun) console.log(pc.magenta('\nSkills sync plan (dry run)\n'));
   else console.log(pc.green('\nSkills synced\n'));
 
+  let sawPreserved = false;
   for (const h of Object.values(syncResult.harnesses)) {
     if (!h.ok) {
       console.log(pc.red(`  x ${h.name}: ${h.error}`));
@@ -72,8 +75,17 @@ function printSkillsSyncOutcome(syncResult, { dryRun = false } = {}) {
     if (h.removed.length) parts.push(pc.yellow(`-${h.removed.length} removed`));
     if (!parts.length) parts.push(pc.dim('unchanged'));
     console.log(`  ${h.name.padEnd(14)} ${h.effectiveCount} total (${parts.join(', ')}) -> ${pc.dim(h.targetPath)}`);
-    if (h.preservedManual.length) console.log(pc.yellow(`      preserved manual: ${h.preservedManual.join(', ')}`));
-    if (h.preservedModified.length) console.log(pc.yellow(`      preserved modified: ${h.preservedModified.join(', ')}`));
+    if (h.preservedManual.length) {
+      sawPreserved = true;
+      console.log(pc.yellow(`      preserved manual: ${h.preservedManual.join(', ')}`));
+    }
+    if (h.preservedModified.length) {
+      sawPreserved = true;
+      console.log(pc.yellow(`      preserved modified: ${h.preservedModified.join(', ')}`));
+    }
+  }
+  if (sawPreserved && !force) {
+    console.log(pc.dim('  Tip: pass --force to replace preserved colliding or modified Takomi skills.'));
   }
   console.log('');
 }
@@ -193,20 +205,40 @@ export async function runSkillsInteractiveCommand(options = {}, { version = 'unk
   const previewHarnessIds = applySelectionToState(previewState);
   const syncMode = options.syncMode ? normalizeSyncMode(options.syncMode) : state.syncMode;
 
-  const preview = await syncStateSkillsToHarnesses(previewState, {
+  let effectiveForce = Boolean(options.force);
+  let preview = await syncStateSkillsToHarnesses(previewState, {
     harnessIds: previewHarnessIds,
     dryRun: true,
+    force: effectiveForce,
     syncMode,
   });
 
   if (options.dryRun) {
-    printSkillsSyncOutcome(preview, { dryRun: true });
+    printSkillsSyncOutcome(preview, { dryRun: true, force: effectiveForce });
     return preview;
+  }
+
+  if (!effectiveForce && !options.yes && summarizePreservedSkills(preview).total > 0) {
+    printSkillsSyncOutcome(preview, { dryRun: true, force: false });
+    const choice = await promptSkillConflictResolution(preview);
+    if (!choice) {
+      console.log(pc.dim('Cancelled. No files were changed.\n'));
+      return null;
+    }
+    if (choice === 'overwrite') {
+      effectiveForce = true;
+      preview = await syncStateSkillsToHarnesses(previewState, {
+        harnessIds: previewHarnessIds,
+        dryRun: true,
+        force: true,
+        syncMode,
+      });
+    }
   }
 
   const removedCount = Object.values(preview.harnesses).reduce((sum, h) => sum + h.removed.length, 0);
   if (removedCount > 0 && !options.yes) {
-    printSkillsSyncOutcome(preview, { dryRun: true });
+    printSkillsSyncOutcome(preview, { dryRun: true, force: effectiveForce });
     const confirm = await prompts({
       type: 'confirm',
       name: 'ok',
@@ -225,13 +257,14 @@ export async function runSkillsInteractiveCommand(options = {}, { version = 'unk
     const result = await syncStateSkillsToHarnesses(lockedState, {
       harnessIds,
       dryRun: false,
+      force: effectiveForce,
       syncMode,
     });
     await writeState(lockedState, version);
     return result;
   });
 
-  printSkillsSyncOutcome(applied, { dryRun: false });
+  printSkillsSyncOutcome(applied, { dryRun: false, force: effectiveForce });
   return applied;
 }
 
@@ -273,6 +306,7 @@ export async function runSkillsAddCommand(items = [], options = {}, { version = 
           () => fetchAndStageRemoteSkills(token, {
             storeSkillsDir: getStoreSkillsDir(),
             dryRun: Boolean(options.dryRun),
+            force: Boolean(options.force),
             state,
           }),
           { silent: Boolean(options.json) },
@@ -319,6 +353,7 @@ export async function runSkillsAddCommand(items = [], options = {}, { version = 
     const syncResult = await syncStateSkillsToHarnesses(state, {
       harnessIds: target.isOverride ? target.ids : state.harnesses.linked,
       dryRun: Boolean(options.dryRun),
+      force: Boolean(options.force),
       syncMode: options.syncMode ? normalizeSyncMode(options.syncMode) : state.syncMode,
     });
 
@@ -343,7 +378,7 @@ export async function runSkillsAddCommand(items = [], options = {}, { version = 
         }
       }
     }
-    printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun) });
+    printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun), force: Boolean(options.force) });
   }
   if (!syncResult.ok) process.exitCode = 1;
   return syncResult;
@@ -395,6 +430,7 @@ export async function runSkillsRemoveCommand(items = [], options = {}, { version
     const syncResult = await syncStateSkillsToHarnesses(state, {
       harnessIds,
       dryRun: Boolean(options.dryRun),
+      force: Boolean(options.force),
       syncMode: options.syncMode ? normalizeSyncMode(options.syncMode) : state.syncMode,
     });
 
@@ -407,7 +443,7 @@ export async function runSkillsRemoveCommand(items = [], options = {}, { version
   if (options.json) {
     printJson({ ok: syncResult.ok, dryRun: Boolean(options.dryRun), removed: [...toRemove].sort(), sync: syncResult });
   } else {
-    printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun) });
+    printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun), force: Boolean(options.force) });
   }
   if (!syncResult.ok) process.exitCode = 1;
   return syncResult;
@@ -446,6 +482,7 @@ export async function runSkillsPresetCommand(preset, options = {}, { version = '
     const syncResult = await syncStateSkillsToHarnesses(state, {
       harnessIds,
       dryRun: Boolean(options.dryRun),
+      force: Boolean(options.force),
       syncMode: options.syncMode ? normalizeSyncMode(options.syncMode) : state.syncMode,
     });
 
@@ -458,7 +495,7 @@ export async function runSkillsPresetCommand(preset, options = {}, { version = '
   if (options.json) {
     printJson({ ok: syncResult.ok, dryRun: Boolean(options.dryRun), preset: normalized, selectedCount: nextSkills.length, sync: syncResult });
   } else {
-    printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun) });
+    printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun), force: Boolean(options.force) });
   }
   if (!syncResult.ok) process.exitCode = 1;
   return syncResult;
@@ -470,6 +507,29 @@ export async function runSkillsSyncCommand(options = {}, { version = 'unknown' }
     return requireInteractiveOrFlags(`Unknown harness(es): ${target.unknown.join(', ')}`, 'takomi status', { json: options.json });
   }
 
+  let effectiveForce = Boolean(options.force);
+  if (!options.dryRun && !effectiveForce && !options.yes && !options.json && isInteractiveTerminal()) {
+    const { state: previewState } = await readState(version);
+    const previewHarnessIds = target.isOverride ? [...new Set([...previewState.harnesses.linked, ...target.ids])].sort() : previewState.harnesses.linked;
+    if (previewHarnessIds.length > 0) {
+      const preview = await syncStateSkillsToHarnesses(previewState, {
+        harnessIds: target.isOverride ? target.ids : previewState.harnesses.linked,
+        dryRun: true,
+        force: false,
+        syncMode: options.syncMode ? normalizeSyncMode(options.syncMode) : previewState.syncMode,
+      });
+      if (summarizePreservedSkills(preview).total > 0) {
+        printSkillsSyncOutcome(preview, { dryRun: true, force: false });
+        const choice = await promptSkillConflictResolution(preview);
+        if (!choice) {
+          console.log(pc.dim('Cancelled. No files were changed.\n'));
+          return null;
+        }
+        if (choice === 'overwrite') effectiveForce = true;
+      }
+    }
+  }
+
   const execute = async () => {
     const { state } = await readState(version);
     const harnessIds = target.isOverride ? ensureLinkedHarnesses(state, target.ids) : state.harnesses.linked;
@@ -478,6 +538,7 @@ export async function runSkillsSyncCommand(options = {}, { version = 'unknown' }
     const syncResult = await syncStateSkillsToHarnesses(state, {
       harnessIds: target.isOverride ? target.ids : state.harnesses.linked,
       dryRun: Boolean(options.dryRun),
+      force: effectiveForce,
       syncMode: options.syncMode ? normalizeSyncMode(options.syncMode) : state.syncMode,
     });
 
@@ -494,7 +555,7 @@ export async function runSkillsSyncCommand(options = {}, { version = 'unknown' }
 
   const { syncResult } = outcome;
   if (options.json) printJson({ ok: syncResult.ok, dryRun: Boolean(options.dryRun), sync: syncResult });
-  else printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun) });
+  else printSkillsSyncOutcome(syncResult, { dryRun: Boolean(options.dryRun), force: effectiveForce });
 
   if (!syncResult.ok) process.exitCode = 1;
   return syncResult;

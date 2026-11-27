@@ -333,7 +333,7 @@ async function publishSkillAtomically(srcDir, destDir, storeSkillsDir) {
  * every skill and destination path, preserves locally edited skills, and publishes
  * replacements atomically into `storeSkillsDir`.
  */
-export async function fetchAndStageRemoteSkills(sourceInput, { storeSkillsDir, dryRun = false, state = null, fetcher = null } = {}) {
+export async function fetchAndStageRemoteSkills(sourceInput, { storeSkillsDir, dryRun = false, force = false, state = null, fetcher = null } = {}) {
   const parsed = parseGitHubSkillSource(sourceInput);
   if (!parsed) {
     throw new Error(`Invalid GitHub source: "${sourceInput}". Use https://github.com/owner/repo or owner/repo.`);
@@ -391,7 +391,7 @@ export async function fetchAndStageRemoteSkills(sourceInput, { storeSkillsDir, d
       const destStat = await fs.lstat(dest).catch(() => null);
       const ownedEntry = storeOwned[skill.name];
 
-      if (destStat) {
+      if (destStat && !force) {
         if (!ownedEntry?.hash) {
           // Without a verified ownership hash (manual skill or migrated legacy import), preserve existing files.
           if (remoteSources[skill.name]) preservedModified.push(skill.name);
