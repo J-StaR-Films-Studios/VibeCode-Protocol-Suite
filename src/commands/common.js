@@ -13,6 +13,7 @@ import {
   getSkillChoices,
   getSkillsForCategories,
   getUncategorizedSkills,
+  listBundledSkillNames,
   SKILL_CATEGORIES,
 } from '../skills-catalog.js';
 import { promptSkillCategoryTui } from '../skills-selection-tui.js';
@@ -129,12 +130,18 @@ export async function promptCustomSkillSelection(initialSelected = [], options =
     title: options.title || 'Takomi Skills Selector',
     subtitle: options.subtitle || '',
     extraSkills: options.extraSkills || [],
+    skillMetadata: options.skillMetadata,
   });
   if (Array.isArray(tuiSelection)) return tuiSelection;
   if (tuiSelection === null) return null;
 
   const initialSet = new Set(initialSelected);
   const uncategorized = await getUncategorizedSkills();
+  if (options.extraSkills?.length) {
+    const bundled = new Set(await listBundledSkillNames());
+    uncategorized.push(...options.extraSkills.filter((name) => !bundled.has(name)));
+    uncategorized.sort();
+  }
   const categoryChoices = SKILL_CATEGORIES.map((category) => ({
     title: colorCategory(category),
     value: category.id,
@@ -172,11 +179,19 @@ export async function promptCustomSkillSelection(initialSelected = [], options =
       ? skillNames
       : skillNames.filter((skill) => initialSet.has(skill));
 
+    const choices = await getSkillChoices(skillNames, defaultSelected);
+    for (const choice of choices) {
+      const meta = options.skillMetadata?.get(choice.value);
+      if (meta) {
+        choice.title = `${choice.title} (${meta.source})`;
+        choice.description = meta.description;
+      }
+    }
     const skillResponse = await prompts({
       type: 'multiselect',
       name: 'skills',
       message: `Select skills in ${category?.title || 'Other / Uncategorized'}:`,
-      choices: await getSkillChoices(skillNames, defaultSelected),
+      choices,
       hint: '- Space to select. Return to continue',
     });
 

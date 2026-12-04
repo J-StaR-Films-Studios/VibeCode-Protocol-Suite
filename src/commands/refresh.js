@@ -1,9 +1,48 @@
+import fs from 'fs-extra';
+import path from 'node:path';
 import pc from 'picocolors';
-import { readState, resolveSkillPreset, withStateLock, writeState } from '../state.js';
+import { getStoreSkillsDir, getTakomiHome, readState, resolveSkillPreset, withStateLock, writeState } from '../state.js';
 import { runUpdatedTakomi, upgradeTakomiPackage } from '../update-check.js';
 import { runPiUpdateCommand } from './pi.js';
 import { printJson, syncStateSkillsToHarnesses } from './common.js';
-import { detectHarnesses } from '../harness.js';
+import { detectHarnesses, listAllHarnesses } from '../harness.js';
+import { getPiGlobalTargets } from '../pi-harness.js';
+import { listBundledSkillNames } from '../skills-catalog.js';
+import { applySkillMigrations, readBundledSkillMigrations } from '../skills-migrations.js';
+import { listDraftSkills, readSyncConfig } from '../sync-config.js';
+import { checkAndCatchUpFromPeers } from '../sync-transport.js';
+
+async function resolveExistingAncestors(dir) {
+  try {
+    return await fs.realpath(dir);
+  } catch (error) {
+    const parent = path.dirname(dir);
+    if (error.code !== 'ENOENT' || parent === dir) throw error;
+    return path.join(await resolveExistingAncestors(parent), path.basename(dir));
+  }
+}
+
+function containsPath(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+async function checkDraftsDirectory(target) {
+  const { draftsDir } = await readSyncConfig();
+  if (!draftsDir) return;
+  const drafts = await resolveExistingAncestors(path.resolve(draftsDir));
+  const managedDirectories = [getStoreSkillsDir(), ...listAllHarnesses().map(({ targets }) => targets.skills)];
+  if (target === 'all') {
+    const { root, takomi } = getPiGlobalTargets();
+    managedDirectories.push(root, takomi);
+    if (process.env.PI_CODING_AGENT_DIR) managedDirectories.push(process.env.PI_CODING_AGENT_DIR);
+  }
+  const managed = await Promise.all(managedDirectories.map((dir) => resolveExistingAncestors(path.resolve(dir))));
+  const home = await resolveExistingAncestors(path.resolve(getTakomiHome()));
+  if (containsPath(drafts, home) || managed.some((dir) => containsPath(drafts, dir) || containsPath(dir, drafts))) {
+    throw new Error(`Drafts directory overlaps a Takomi-managed directory: ${draftsDir}. Set a separate path with 'takomi sync config --drafts-dir <path>'.`);
+  }
+}
 
 export async function runRefreshInstalledCommand(target = 'all', options = {}, { version = 'unknown' } = {}) {
   const normalized = String(target || 'all').toLowerCase();
@@ -12,6 +51,8 @@ export async function runRefreshInstalledCommand(target = 'all', options = {}, {
     return;
   }
 
+  const refreshSkills = normalized === 'all' || normalized === 'skills';
+  if (refreshSkills) await checkDraftsDirectory(normalized);
   const report = await withStateLock(async () => {
     const { state } = await readState(version);
     const out = { ok: true, target: normalized, pi: null, skills: null };
@@ -32,13 +73,30 @@ export async function runRefreshInstalledCommand(target = 'all', options = {}, {
       }
     }
 
-    if (normalized === 'all' || normalized === 'skills') {
+    if (refreshSkills) {
       const envMode = process.env.TAKOMI_SKILLS_MODE?.toLowerCase();
       if (envMode && ['core', 'all', 'none'].includes(envMode)) {
         state.skills.shared = await resolveSkillPreset(envMode);
         if (state.harnesses.linked.length === 0) {
           const detected = detectHarnesses().map((h) => h.id);
           state.harnesses.linked = detected.length ? detected : ['pi'];
+        }
+      }
+
+      const bundledMigrations = await readBundledSkillMigrations();
+      const migrationResult = await applySkillMigrations(state, bundledMigrations, {
+        dryRun: false,
+        force: Boolean(options.force),
+        source: 'bundled',
+        availableTargets: new Set(await listBundledSkillNames()),
+      });
+      out.migrations = migrationResult;
+      if (!options.json) {
+        for (const { from, to } of migrationResult.migrated) {
+          console.log(pc.green(to ? `  + Migrated ${from} -> ${to}` : `  + Removed deprecated skill ${from}`));
+        }
+        for (const { from, to } of migrationResult.preservedModified) {
+          console.log(pc.yellow(`  ! Warning: kept modified skill '${from}'${to ? ` (migrated to '${to}')` : ''}. Diff it, then run 'takomi skills remove ${from}' or 'takomi refresh --force' when ready.`));
         }
       }
 
@@ -65,6 +123,26 @@ export async function runRefreshInstalledCommand(target = 'all', options = {}, {
     await writeState(state, version);
     return out;
   });
+
+  if (refreshSkills) {
+    // Peer pulls acquire the state lock themselves.
+    if (options.sync !== false) {
+      report.peerSync = await checkAndCatchUpFromPeers({
+        version, force: Boolean(options.force), runProcess: options.runProcess,
+      });
+      if (!options.json) {
+        for (const { peer, result } of report.peerSync.pulled) {
+          console.log(pc.green(`  + Synced from ${peer.name}: +${result.added.length} added, ~${result.updated.length} updated, ${result.migrations.migrated.length} migrations`));
+        }
+      }
+    }
+    const { draftsDir } = await readSyncConfig();
+    const draftSkills = await listDraftSkills(draftsDir);
+    Object.assign(report, { draftsDir, draftSkills });
+    if (!options.json && draftSkills.length > 0) {
+      console.log(`Note: ${draftSkills.length} draft skill(s) in drafts/ (${draftSkills.join(', ')}) kept untouched. Run skill-curator when ready to graduate.`);
+    }
+  }
 
   if (options.json) {
     printJson(report);
@@ -112,6 +190,7 @@ export async function runRefreshCommand(target = 'all', options = {}, { version 
   }
 
   const extraArgs = [];
+  if (options.sync === false) extraArgs.push('--no-sync');
   if (options.skipPiCli) extraArgs.push('--skip-pi-cli');
   if (options.skipPackages) extraArgs.push('--skip-packages');
   if (options.force) extraArgs.push('--force');

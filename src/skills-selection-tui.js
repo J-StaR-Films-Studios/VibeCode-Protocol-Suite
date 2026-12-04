@@ -22,7 +22,7 @@ export function terminalSupportsTui() {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI && process.env.TAKOMI_SKILLS_TUI !== '0');
 }
 
-async function buildTuiCatalog(extraSkills = []) {
+async function buildTuiCatalog(extraSkills, skillMetadata) {
   const bundled = new Set(await listBundledSkillNames());
   const categories = SKILL_CATEGORIES.map((category) => ({
     ...category,
@@ -46,7 +46,8 @@ async function buildTuiCatalog(extraSkills = []) {
   const descriptions = new Map();
   const subSkillsMap = new Map();
   await Promise.all(allSkills.map(async (skill) => {
-    const [desc, subs] = await Promise.all([
+    const meta = skillMetadata.get(skill);
+    const [desc, subs] = meta ? [meta.description, meta.subSkills] : await Promise.all([
       readSkillDescription(skill),
       listSubSkills(skill),
     ]);
@@ -136,7 +137,7 @@ function getLayoutMetrics({ subtitle, searchMode, filterQuery }) {
   return { width, height, bodyHeight };
 }
 
-function render({ categories, descriptions, subSkillsMap, expanded, selected, initialSet, cursor, scroll, title, subtitle, searchMode, filterQuery }) {
+function render({ categories, descriptions, subSkillsMap, skillMetadata, expanded, selected, initialSet, cursor, scroll, title, subtitle, searchMode, filterQuery }) {
   const rows = buildVisibleRows(categories, expanded, filterQuery, descriptions, subSkillsMap);
   const { width, bodyHeight } = getLayoutMetrics({ subtitle, searchMode, filterQuery });
   const visibleRows = rows.slice(scroll, scroll + bodyHeight);
@@ -189,7 +190,8 @@ function render({ categories, descriptions, subSkillsMap, expanded, selected, in
       else if (wasInstalled) badge = pc.dim(' installed');
       const subs = subSkillsMap.get(row.skill) || [];
       const subTag = subs.length ? pc.dim(` (${subs.length} sub)`) : '';
-      const styledHead = `${prefix}    ${checked} ${pc.white(row.skill)}${subTag}${badge}`;
+      const source = skillMetadata.get(row.skill)?.source;
+      const styledHead = `${prefix}    ${checked} ${pc.white(row.skill)}${source ? pc.yellow(` (${source})`) : ''}${subTag}${badge}`;
       lines.push(fitRow(styledHead, descriptions.get(row.skill) || '', width));
     }
   }
@@ -233,10 +235,10 @@ function scrollForCursor(cursor, scroll, bodyHeight) {
   return scroll;
 }
 
-export async function promptSkillCategoryTui({ initialSelected = [], title = 'Takomi Skills Selector', subtitle = '', extraSkills = [] } = {}) {
+export async function promptSkillCategoryTui({ initialSelected = [], title = 'Takomi Skills Selector', subtitle = '', extraSkills = [], skillMetadata = new Map() } = {}) {
   if (!terminalSupportsTui()) return undefined;
 
-  const { categories, descriptions, subSkillsMap, allSkills, coreSkills } = await buildTuiCatalog(extraSkills);
+  const { categories, descriptions, subSkillsMap, allSkills, coreSkills } = await buildTuiCatalog(extraSkills, skillMetadata);
   const initialSet = new Set(initialSelected);
   const selected = new Set(initialSelected);
   const expanded = new Set();
@@ -266,7 +268,7 @@ export async function promptSkillCategoryTui({ initialSelected = [], title = 'Ta
       const { bodyHeight } = getLayoutMetrics({ subtitle, searchMode, filterQuery });
       cursor = clampCursor(cursor, rows.length);
       scroll = scrollForCursor(cursor, scroll, bodyHeight);
-      render({ categories, descriptions, subSkillsMap, expanded, selected, initialSet, cursor, scroll, title, subtitle, searchMode, filterQuery });
+      render({ categories, descriptions, subSkillsMap, skillMetadata, expanded, selected, initialSet, cursor, scroll, title, subtitle, searchMode, filterQuery });
     };
 
     const toggleCategory = (category) => {

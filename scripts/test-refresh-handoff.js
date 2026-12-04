@@ -27,15 +27,15 @@ fs.writeFileSync(process.env.TAKOMI_TEST_REFRESH_RECORD, JSON.stringify({
 `);
 
   process.env.TAKOMI_TEST_REFRESH_RECORD = record;
-  assert.equal(runUpdatedTakomi('skills', globalRoot), 0);
+  assert.equal(runUpdatedTakomi('skills', globalRoot, { extraArgs: ['--no-sync'] }), 0);
   assert.deepEqual(await fs.readJson(record), {
-    args: ['__refresh-installed', 'skills'],
+    args: ['__refresh-installed', 'skills', '--no-sync'],
     skills: ['new-skill'],
     cwd: process.cwd(),
   }, 'refresh continuation must run against the updated package and preserve the project cwd');
 
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const continuation = spawnSync(process.execPath, [path.join(repoRoot, 'bin', 'takomi.js'), '__refresh-installed', 'skills'], {
+  const continuation = spawnSync(process.execPath, [path.join(repoRoot, 'bin', 'takomi.js'), '__refresh-installed', 'skills', '--no-sync'], {
     cwd: repoRoot,
     encoding: 'utf8',
     env: {

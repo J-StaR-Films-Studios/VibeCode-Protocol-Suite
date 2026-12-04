@@ -18,6 +18,8 @@ import {
 import { inspectInstalledPiExtensions } from '../pi-installer.js';
 import { inspectPiOptionalFeatures } from '../pi-optional-features.js';
 import { computerUseDoctor } from '../computer-use/setup.js';
+import { getPendingMigrationWarnings } from '../skills-migrations.js';
+import { getSyncConfigPath, listDraftSkills, readSyncConfig } from '../sync-config.js';
 import { printJson, syncStateSkillsToHarnesses } from './common.js';
 
 function line(ok, label, detail = '') {
@@ -27,11 +29,14 @@ function line(ok, label, detail = '') {
 
 export async function runDoctorCommand(options = {}, { version = 'unknown', cwd = process.cwd() } = {}) {
   const { state, exists: stateExists } = await readState(version);
-  const [envReport, piExtensions, piFeatures] = await Promise.all([
+  const [envReport, piExtensions, piFeatures, pendingMigrations, syncConfig] = await Promise.all([
     inspectPiHarnessEnvironment(cwd),
     inspectInstalledPiExtensions(state),
     inspectPiOptionalFeatures(),
+    getPendingMigrationWarnings(state),
+    readSyncConfig(),
   ]);
+  const draftSkills = await listDraftSkills(syncConfig.draftsDir);
 
   const allHarnesses = listAllHarnesses();
   const linkedSet = new Set(state.harnesses.linked);
@@ -97,6 +102,9 @@ export async function runDoctorCommand(options = {}, { version = 'unknown', cwd 
   if (harnessChecks.some((h) => !h.ok) && !fixesApplied.some((f) => f.kind === 'harness-sync')) {
     recommendations.push('Reconcile drifted harness skills: takomi skills sync (or takomi doctor --fix)');
   }
+  for (const { from } of pendingMigrations) {
+    recommendations.push(`Review the edits to '${from}', then run 'takomi skills remove ${from}' or 'takomi refresh --force' when ready.`);
+  }
 
   const computerUseFeature = piFeatures.find((f) => f.id === 'takomi-computer-use');
   let computerUseStatus = null;
@@ -119,6 +127,15 @@ export async function runDoctorCommand(options = {}, { version = 'unknown', cwd 
       stateExists,
       skillsDir: getStoreSkillsDir(),
       sharedSkillsCount: state.skills.shared.length,
+      syncedSkillCount: Object.keys(state.skills.synced).length,
+    },
+    sync: {
+      configPath: getSyncConfigPath(),
+      peersCount: syncConfig.peers.length,
+      pullOnlyPeers: syncConfig.peers.filter(({ transport }) => transport === 'pull-only').map(({ name }) => name),
+      draftsDir: syncConfig.draftsDir,
+      draftSkills,
+      pendingMigrations,
     },
     harnesses: harnessChecks,
     computerUse: computerUseStatus,
@@ -148,6 +165,10 @@ export async function runDoctorCommand(options = {}, { version = 'unknown', cwd 
   console.log(pc.cyan('\nSkills & State'));
   console.log(line(stateExists, 'Unified state', getStatePath()));
   console.log(line(await fs.pathExists(getStoreSkillsDir()), 'Canonical skills store', `${getStoreSkillsDir()} (${state.skills.shared.length} shared)`));
+  for (const { from, to } of pendingMigrations) {
+    console.log(pc.yellow(`  ! Kept modified skill '${from}'${to ? ` after migrating to '${to}'` : ''}.`));
+  }
+  if (draftSkills.length) console.log(pc.dim(`  Uncurated drafts: ${draftSkills.join(', ')} (${syncConfig.draftsDir})`));
 
   console.log(pc.cyan('\nLinked Harnesses'));
   if (harnessChecks.length === 0) {

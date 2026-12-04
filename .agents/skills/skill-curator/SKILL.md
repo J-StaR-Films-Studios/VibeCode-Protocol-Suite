@@ -1,6 +1,6 @@
 ---
 name: skill-curator
-description: Use when adding, importing, reorganizing, renaming, or refactoring skills according to the Lean Unified Skills Architecture.
+description: Use when adding, importing, reorganizing, renaming, refactoring, or graduating draft skills according to the Lean Unified Skills Architecture.
 author: J StaR Films / Takomi
 coauthored: J StaR Films / Takomi
 version: 1.0.0
@@ -103,3 +103,10 @@ When placing a sub-skill inside an umbrella suite:
    ```bash
    npm test
    ```
+
+## Graduate a draft skill
+
+1. Follow Steps 1 through 5 to move or integrate `drafts/<name>/` into `assets/.agent/skills/<suite>/<sub-skill>/` or `assets/.agent/skills/<new-name>/`.
+2. Remove `drafts/<name>/` once the skill is integrated.
+3. If you renamed the skill or folded it into a suite, append a record to the `migrations` array in [`assets/.agent/skills-migrations.json`](../../../assets/.agent/skills-migrations.json). Include a unique `id`, `kind` (`rename` or `absorbed`), `from` (the draft name), `to` (the new top-level skill or suite name), `reason`, and `createdAt` (an ISO 8601 timestamp). `takomi refresh` uses the record to remove unmodified synced copies and warn about local edits.
+4. Finish with Step 6 to register and verify the release.

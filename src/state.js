@@ -58,6 +58,9 @@ export function createDefaultState(version = 'unknown') {
       shared: [],
       remoteSources: {},
       storeOwned: {},
+      synced: {},
+      localMigrations: [],
+      appliedMigrations: {},
     },
     harnesses: {
       linked: [],
@@ -91,6 +94,29 @@ function normalizeHarnessOwned(owned) {
   return next;
 }
 
+function normalizeRecords(raw, normalizeEntry) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).flatMap(([key, value]) => {
+    const entry = normalizeEntry(value);
+    return entry ? [[key, entry]] : [];
+  }));
+}
+
+export function normalizeSkillMigration(entry) {
+  const id = typeof entry?.id === 'string' && entry.id.trim();
+  const from = typeof entry?.from === 'string' && entry.from.trim();
+  if (!id || !from || !['rename', 'absorbed', 'remove'].includes(entry.kind)) return null;
+  return {
+    id,
+    kind: entry.kind,
+    from,
+    to: (typeof entry.to === 'string' && entry.to.trim()) || null,
+    reason: typeof entry.reason === 'string' ? entry.reason : '',
+    createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : null,
+    sourceHost: typeof entry.sourceHost === 'string' ? entry.sourceHost : null,
+  };
+}
+
 export function normalizeState(raw, version = 'unknown') {
   const base = createDefaultState(version);
   if (!raw || typeof raw !== 'object') return base;
@@ -115,6 +141,31 @@ export function normalizeState(raw, version = 'unknown') {
       shared: uniqueSorted(raw.skills?.shared),
       remoteSources: raw.skills?.remoteSources && typeof raw.skills.remoteSources === 'object' ? { ...raw.skills.remoteSources } : {},
       storeOwned: normalizeOwnedMap(raw.skills?.storeOwned),
+      synced: normalizeRecords(raw.skills?.synced, (entry) => {
+        if (typeof entry?.hash !== 'string' || !entry.hash) return null;
+        return {
+          hash: entry.hash,
+          origin: ['local', 'peer', 'draft'].includes(entry.origin) ? entry.origin : 'local',
+          originHost: typeof entry.originHost === 'string' ? entry.originHost : null,
+          updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : null,
+          revision: Number.isSafeInteger(entry.revision) && entry.revision >= 0 ? entry.revision : 0,
+        };
+      }),
+      localMigrations: Array.isArray(raw.skills?.localMigrations)
+        ? raw.skills.localMigrations.map(normalizeSkillMigration).filter(Boolean)
+        : [],
+      appliedMigrations: normalizeRecords(raw.skills?.appliedMigrations, (entry) => {
+        if (!['migrated', 'preserved-modified'].includes(entry?.status)) return null;
+        if (!['rename', 'absorbed', 'remove'].includes(entry.kind) || typeof entry.from !== 'string' || !entry.from.trim()) return null;
+        return {
+          status: entry.status,
+          from: entry.from.trim(),
+          to: (typeof entry.to === 'string' && entry.to.trim()) || null,
+          kind: entry.kind,
+          appliedAt: typeof entry.appliedAt === 'string' ? entry.appliedAt : null,
+          reason: typeof entry.reason === 'string' ? entry.reason : '',
+        };
+      }),
     },
     harnesses: {
       linked: uniqueSorted(raw.harnesses?.linked),
@@ -232,7 +283,7 @@ export async function readState(version = 'unknown') {
   return { state: createDefaultState(version), exists: false, migrated: false };
 }
 
-async function atomicReplaceFile(tmpPath, destPath) {
+export async function atomicReplaceFile(tmpPath, destPath) {
   let lastError = null;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -345,7 +396,7 @@ export async function resolveSkillPreset(preset) {
 /**
  * Reconciles bundled skills into ~/.takomi/skills/ so every needed bundled skill
  * exists in the canonical store before syncing out to harnesses.
- * Remote/manual skills in ~/.takomi/skills/ are preserved untouched.
+ * Synced skills take precedence over bundled copies with the same name.
  */
 export async function reconcileStoreSkills(state, neededSkills, options = {}) {
   const { dryRun = false, prune = true, force = false } = options;
@@ -355,6 +406,7 @@ export async function reconcileStoreSkills(state, neededSkills, options = {}) {
   const neededSet = new Set(needed);
   const previousOwned = normalizeOwnedMap(state.skills?.storeOwned);
   const remoteSources = state.skills?.remoteSources || {};
+  const synced = state.skills?.synced || {};
 
   const nextOwned = { ...previousOwned };
   const added = [];
@@ -369,7 +421,7 @@ export async function reconcileStoreSkills(state, neededSkills, options = {}) {
   if (prune) {
     for (const [name, ownedEntry] of Object.entries(previousOwned)) {
       if (neededSet.has(name)) continue;
-      if (remoteSources[name]) continue;
+      if (remoteSources[name] || Object.hasOwn(synced, name)) continue;
       const dest = path.join(storeDir, name);
       const stat = await fs.lstat(dest).catch(() => null);
       if (!stat) {
@@ -389,7 +441,7 @@ export async function reconcileStoreSkills(state, neededSkills, options = {}) {
 
   for (const name of needed) {
     const dest = path.join(storeDir, name);
-    const isBundled = bundledSet.has(name);
+    const isBundled = bundledSet.has(name) && !Object.hasOwn(synced, name);
 
     if (!isBundled) {
       if (!await fs.pathExists(dest)) missing.push(name);

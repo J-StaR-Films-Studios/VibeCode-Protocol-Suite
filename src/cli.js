@@ -5,18 +5,31 @@ import pc from 'picocolors';
 import { PATHS } from './utils.js';
 import { launchTakomiHarness } from './pi-harness.js';
 import { notifyIfTakomiUpdateAvailable } from './update-check.js';
+import { checkAndCatchUpFromPeers } from './sync-transport.js';
 import { printTakomiStats } from './takomi-stats.js';
 import { isInteractiveTerminal } from './commands/common.js';
 import { runStatusCommand } from './commands/status.js';
 import { runSetupCommand } from './commands/setup.js';
 import {
   runSkillsAddCommand,
+  runSkillsAdoptCommand,
   runSkillsInteractiveCommand,
   runSkillsListCommand,
   runSkillsPresetCommand,
   runSkillsRemoveCommand,
+  runSkillsRenameCommand,
   runSkillsSyncCommand,
 } from './commands/skills.js';
+import {
+  runSyncConfigCommand,
+  runSyncExportCommand,
+  runSyncHeadCommand,
+  runSyncPeersCommand,
+  runSyncPullCommand,
+  runSyncPushCommand,
+  runSyncReceiveCommand,
+  runSyncStatusCommand,
+} from './commands/sync.js';
 import {
   runComputerUseAction,
   runPiExtensionsCommand,
@@ -40,12 +53,18 @@ program
 Quick start:
   takomi setup                          Guided setup (Pi + extensions + IDE skills)
   takomi status                         See everything installed across Pi and your IDEs
+  takomi sync peers                     Pair machines over Tailscale or SSH for skill sync
   takomi                                Launch Pi in the current project
 
 Model-friendly / non-interactive examples:
   takomi setup --pi --pi-ext core --skills core --harnesses detected --yes
   takomi skills add convex --for cursor,claude
+  takomi skills adopt my-skill --draft --push
+  takomi skills rename old-skill new-skill --push
   takomi skills remove babysit-pr --for cursor
+  takomi sync peers --add user@workstation
+  takomi sync push
+  takomi sync pull workstation --dry-run
   takomi pi extensions --enable oauth-router --disable notify-sound --yes
   takomi status --json
   takomi doctor --fix --json
@@ -81,7 +100,17 @@ program
 // takomi skills
 const skillsCmd = program
   .command('skills')
-  .description('Browse, add, remove, or sync Agent Skills across harnesses')
+  .description('Browse, add, adopt, rename, remove, or sync Agent Skills across harnesses')
+  .addHelpText('after', `
+Examples:
+  takomi skills list --installed
+  takomi skills add convex --for cursor,claude
+  takomi skills adopt my-skill --push
+  takomi skills adopt ./my-rough-skill --draft --push
+  takomi skills rename old-name new-name --push
+  takomi skills remove old-name
+  takomi skills sync
+`)
   .option('--for <harnesses>', 'Target specific harness(es) as per-harness overrides')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
   .option('-f, --force', 'Replace colliding or locally modified Takomi skills')
@@ -92,7 +121,7 @@ const skillsCmd = program
 
 skillsCmd
   .command('list')
-  .description('List bundled and imported skills with install status')
+  .description('List bundled, imported, and synced skills with install status')
   .option('--category <id>', 'Filter by category ID')
   .option('--installed', 'Show installed skills only')
   .option('--for <harness>', 'Show effective install status for one harness')
@@ -101,7 +130,7 @@ skillsCmd
 
 skillsCmd
   .command('add <items...>')
-  .description('Add bundled skills, presets (core, all), category:<id>, or GitHub repos (owner/repo or URL)')
+  .description('Add skills by name, preset (core, all), category:<id>, or GitHub repo (owner/repo or URL)')
   .option('--for <harnesses>', 'Apply only to specific harness(es) as overrides')
   .option('--sync-mode <mode>', 'Harness sync mode: auto, symlink, or copy')
   .option('-f, --force', 'Replace colliding or locally modified Takomi skills')
@@ -109,6 +138,28 @@ skillsCmd
   .option('-y, --yes', 'Apply without confirmation prompts')
   .option('--json', 'Output machine-readable JSON')
   .action((items, _options, cmd) => runSkillsAddCommand(items, cmd.optsWithGlobals(), { version: VERSION }));
+
+skillsCmd
+  .command('adopt <target>')
+  .description('Copy an existing local skill into the Takomi sync store')
+  .option('--name <name>', 'Use a different skill name in the store')
+  .option('--draft', 'Also keep a copy in the drafts directory')
+  .option('--drafts-dir <path>', 'Use this drafts directory for this adoption')
+  .option('--for <harnesses>', 'Apply only to specific harnesses as overrides')
+  .option('--push', 'Push the updated bundle to configured peers')
+  .option('-f, --force', 'Replace colliding or locally modified skills')
+  .option('--dry-run', 'Preview changes without writing files')
+  .option('--json', 'Output machine-readable JSON')
+  .action((target, _options, cmd) => runSkillsAdoptCommand(target, cmd.optsWithGlobals(), { version: VERSION }));
+
+skillsCmd
+  .command('rename <oldName> <newName>')
+  .description('Rename a synced skill and record the rename for peers')
+  .option('--push', 'Push the rename to configured peers')
+  .option('-f, --force', 'Replace an existing skill at the new name')
+  .option('--dry-run', 'Preview changes without writing files')
+  .option('--json', 'Output machine-readable JSON')
+  .action((oldName, newName, _options, cmd) => runSkillsRenameCommand(oldName, newName, cmd.optsWithGlobals(), { version: VERSION }));
 
 skillsCmd
   .command('remove <items...>')
@@ -142,6 +193,86 @@ skillsCmd
   .option('--dry-run', 'Preview changes without writing files')
   .option('--json', 'Output machine-readable JSON')
   .action((_options, cmd) => runSkillsSyncCommand(cmd.optsWithGlobals(), { version: VERSION }));
+
+// takomi sync
+const syncCmd = program
+  .command('sync')
+  .description('Sync adopted skills across machines over SSH and Tailscale')
+  .addHelpText('after', `
+Examples:
+  takomi sync peers                                   Discover Tailscale peers and pair coding machines
+  takomi sync peers --add user@host                   Add an SSH peer manually
+  takomi sync peers --windows-ssh-help                Print PowerShell commands to enable Windows OpenSSH Server
+  takomi sync config --drafts-dir ./drafts            Set your local drafts folder (never synced)
+  takomi sync push                                    Push synced skills and renames to all SSH peers
+  takomi sync pull                                    Pull updates from reachable SSH peers
+  takomi sync status                                  Inspect peers, bundle revision, drafts, and warnings
+`);
+
+syncCmd
+  .command('peers')
+  .description('Discover Tailscale peers or manage configured SSH peers')
+  .option('--list', 'List configured peers')
+  .option('--add <host>', 'Add a peer by hostname or user@host')
+  .option('--user <user>', 'SSH account on the peer')
+  .option('--name <name>', 'Display name for the peer')
+  .option('--os <os>', 'Remote OS, such as linux, macos, or windows')
+  .option('--pull-only', 'Record a peer that can only pull from this machine')
+  .option('--remove <idOrHost>', 'Remove a configured peer by ID or host')
+  .option('--windows-ssh-help', 'Show how to enable OpenSSH Server on Windows')
+  .option('-y, --yes', 'Save the selected peers without confirmation')
+  .option('--json', 'Output machine-readable JSON')
+  .action((options) => runSyncPeersCommand(options, { version: VERSION }));
+
+syncCmd
+  .command('config')
+  .description('Show or change drafts and auto catch-up settings')
+  .option('--drafts-dir <path>', 'Set the directory for draft skills')
+  .option('--clear-drafts-dir', 'Unset the drafts directory without deleting files')
+  .option('--auto-catch-up <on|off>', 'Enable or disable automatic peer checks at launch and during refresh')
+  .option('--json', 'Output machine-readable JSON')
+  .action((options) => runSyncConfigCommand(options));
+
+syncCmd
+  .command('push [peer]')
+  .description('Send the local skill bundle to one peer or all configured peers')
+  .option('-f, --force', 'Replace manual or modified skills on the peer')
+  .option('--dry-run', 'Preview changes without writing files')
+  .option('--json', 'Output machine-readable JSON')
+  .action((peer, options) => runSyncPushCommand(peer, options, { version: VERSION }));
+
+syncCmd
+  .command('pull [peer]')
+  .description('Apply a skill bundle from one peer or all reachable SSH peers')
+  .option('-f, --force', 'Replace manual or modified local skills')
+  .option('--dry-run', 'Preview changes without writing files')
+  .option('--json', 'Output machine-readable JSON')
+  .action((peer, options) => runSyncPullCommand(peer, options, { version: VERSION }));
+
+syncCmd
+  .command('status')
+  .description('Show bundle revision, drafts, and peer status')
+  .option('--json', 'Output machine-readable JSON')
+  .action((options) => runSyncStatusCommand(options, { version: VERSION }));
+
+syncCmd
+  .command('receive')
+  .description('Read and apply an encoded skill bundle from stdin')
+  .option('-f, --force', 'Replace manual or modified local skills')
+  .option('--dry-run', 'Preview changes without writing files')
+  .option('--json', 'Output machine-readable JSON')
+  .action((options) => runSyncReceiveCommand(options, { version: VERSION }));
+
+syncCmd
+  .command('export')
+  .description('Write the encoded local skill bundle to stdout')
+  .action((options) => runSyncExportCommand(options, { version: VERSION }));
+
+syncCmd
+  .command('head')
+  .description('Write the local bundle summary as JSON')
+  .option('--json', 'Output machine-readable JSON (the default)')
+  .action((options) => runSyncHeadCommand(options, { version: VERSION }));
 
 // takomi pi
 const piCmd = program
@@ -242,6 +373,7 @@ program
   .alias('update')
   .description('Update Takomi CLI, Pi and its extensions, and synced skills (targets: all, cli, pi, skills)')
   .option('--no-cli', 'Skip upgrading the global takomi CLI package')
+  .option('--no-sync', 'Skip checking peers for skill updates')
   .option('--skip-pi-cli', 'Skip installing or self-updating Pi')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
   .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
@@ -250,6 +382,7 @@ program
 
 program
   .command('__refresh-installed [target]', { hidden: true })
+  .option('--no-sync', 'Skip checking peers for skill updates')
   .option('--skip-pi-cli', 'Skip installing or self-updating Pi')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
   .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
@@ -288,8 +421,24 @@ program
   .option('--no-open', 'Do not automatically open the browser for the web dashboard')
   .action((view, options) => printTakomiStats({ ...options, view, limit: Number(options.limit) || 8 }));
 
+function catchUpSkillsInBackground() {
+  setTimeout(() => {
+    checkAndCatchUpFromPeers({ version: VERSION })
+      .then(({ pulled }) => {
+        const changed = pulled.filter(({ result }) => (
+          result.added.length || result.updated.length || result.migrations?.migrated?.length
+        ));
+        if (changed.length > 0) {
+          console.log(pc.green(`\nTakomi synced skills from ${changed.map(({ peer }) => peer.name).join(', ')}.`));
+        }
+      })
+      .catch(() => {});
+  }, 0).unref?.();
+}
+
 if (process.argv.length <= 2) {
   notifyIfTakomiUpdateAvailable(VERSION);
+  catchUpSkillsInBackground();
   const exitCode = await launchTakomiHarness(process.cwd(), {
     onNeedsSetup: isInteractiveTerminal()
       ? async (reason) => {
@@ -308,5 +457,10 @@ if (process.argv.length <= 2) {
   });
   process.exitCode = exitCode;
 } else {
-  program.parse();
+  try {
+    await program.parseAsync();
+  } catch (error) {
+    console.error(pc.red(`Error: ${error.message}`));
+    process.exitCode = 1;
+  }
 }

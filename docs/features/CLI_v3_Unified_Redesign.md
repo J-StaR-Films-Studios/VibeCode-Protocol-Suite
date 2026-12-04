@@ -31,3 +31,13 @@ Replace the fragmented multi-manifest Takomi CLI (`manifest.json`, `skills-manif
 2. Bundled and remote skills are staged into `~/.takomi/skills/` with SHA-256 ownership hashes (`src/owned-tree.js` using `lstat`).
 3. For each linked harness, `resolveEffectiveSkillsForHarness(state, harnessId)` computes `(shared - exclude) + add`, and `syncSkillsList()` materializes links or copies into the harness skills directory while preserving manual and modified skills.
 4. Takomi copies bundled extensions into `~/.pi/agent/extensions/<id>` and asks Pi to install package-backed extensions into the active agent directory. The existing `state.pi.ownedExtensions` records a hash of the package declaration so deselection preserves manual installs and, unless forced, changes such as user pins or filters. No database or state schema change is needed.
+
+## Cross-machine skill sync
+
+Use `takomi skills adopt <name-or-path>` to bring a local skill into `~/.takomi/skills/`. Add `--draft --drafts-dir <path>` to keep a separate copy for curation. Set a default drafts directory with `takomi sync config --drafts-dir <path>`. Keep it outside Takomi-managed directories.
+
+`takomi sync peers` discovers devices via Tailscale. Use `takomi sync peers --add <user@host>` to configure an SSH peer directly. `takomi sync push` sends the adopted skill bundle over SSH. `takomi sync pull` fetches it and reconciles the receiver's local store and linked harnesses. A pull-only peer cannot receive pushes. It can still pull if it has an SSH peer configured on its side. No Git remote or separate server is needed.
+
+- `~/.takomi/state.json` tracks synced skill hashes, local renames, and migration warnings. The bundle carries skill files and local rename records, not the state file or harness settings.
+- `~/.takomi/sync-config.json` stores peers, the drafts path, the local bundle revision, and each peer's last pulled revision and hash. Catch-up runs at launch and during refresh unless disabled with `takomi sync config --auto-catch-up off`. Use `takomi refresh --no-sync` to skip peer checks for one refresh.
+- `assets/.agent/skills-migrations.json` ships release migrations. Refresh applies them before reconciling linked harnesses. It replaces unmodified copies, keeps modified copies for review, and leaves drafts in place. `takomi status`, `takomi doctor`, and `takomi sync status --json` report pending migration warnings.

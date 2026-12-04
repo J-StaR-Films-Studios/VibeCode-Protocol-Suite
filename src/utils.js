@@ -15,6 +15,7 @@ export const PATHS = {
   pi: path.join(PACKAGE_ROOT, '.pi'),
   agent: path.join(PACKAGE_ROOT, 'assets', '.agent'),
   skills: path.join(PACKAGE_ROOT, 'assets', '.agent', 'skills'),
+  skillsMigrations: path.join(PACKAGE_ROOT, 'assets', '.agent', 'skills-migrations.json'),
   packageJson: path.join(PACKAGE_ROOT, 'package.json'),
 };
 

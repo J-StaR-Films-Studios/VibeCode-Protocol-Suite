@@ -1,3 +1,6 @@
+import fs from 'fs-extra';
+import os from 'node:os';
+import path from 'node:path';
 import prompts from 'prompts';
 import pc from 'picocolors';
 import {
@@ -22,6 +25,10 @@ import {
   SKILL_CATEGORIES,
 } from '../skills-catalog.js';
 import { fetchAndStageRemoteSkills, isRemoteSkillSpec } from '../fetcher.js';
+import { copyOwnedTree, hashPath } from '../owned-tree.js';
+import { validateSkillName } from '../skills-migrations.js';
+import { bumpBundleRevision, readSyncConfig, writeSyncConfig } from '../sync-config.js';
+import { runSyncPushCommand } from './sync.js';
 import {
   isInteractiveTerminal,
   printJson,
@@ -90,11 +97,16 @@ function printSkillsSyncOutcome(syncResult, { dryRun = false, force = false } = 
   console.log('');
 }
 
+async function syncedSkillMetadata(name, entry) {
+  const source = entry.origin === 'draft' ? 'draft' : 'synced';
+  return { ...await getSkillMetadata(name, getStoreSkillsDir()), category: source, source };
+}
+
 export async function runSkillsListCommand(options = {}, { version = 'unknown' } = {}) {
   const { state } = await readState(version);
   const bundled = await listBundledSkillNames();
   const remoteNames = Object.keys(state.skills.remoteSources || {});
-  const allNames = [...new Set([...bundled, ...remoteNames])].sort();
+  const allNames = [...new Set([...bundled, ...remoteNames, ...Object.keys(state.skills.synced)])].sort();
 
   let targetHarness = null;
   if (options.for) {
@@ -111,14 +123,16 @@ export async function runSkillsListCommand(options = {}, { version = 'unknown' }
 
   const items = [];
   for (const name of allNames) {
-    const isRemote = Boolean(state.skills.remoteSources?.[name]);
-    const meta = isRemote
-      ? { name, category: 'remote', isCore: false, description: `Imported from ${state.skills.remoteSources[name].repo}`, subSkills: [] }
-      : await getSkillMetadata(name);
+    const remote = Object.hasOwn(state.skills.remoteSources, name) ? state.skills.remoteSources[name] : null;
+    const meta = Object.hasOwn(state.skills.synced, name)
+      ? await syncedSkillMetadata(name, state.skills.synced[name])
+      : remote
+        ? { name, category: 'remote', isCore: false, description: `Imported from ${remote.repo}`, subSkills: [], source: 'remote' }
+        : { ...await getSkillMetadata(name), source: 'bundled' };
     const installed = activeSet.has(name);
     if (options.category && meta.category !== options.category) continue;
     if (options.installed && !installed) continue;
-    items.push({ ...meta, installed, source: isRemote ? 'remote' : 'bundled' });
+    items.push({ ...meta, installed });
   }
 
   if (options.json) {
@@ -137,7 +151,7 @@ export async function runSkillsListCommand(options = {}, { version = 'unknown' }
     const mark = item.installed ? pc.green('[x]') : pc.dim('[ ]');
     const tags = [];
     if (item.isCore) tags.push(pc.cyan('core'));
-    if (item.source === 'remote') tags.push(pc.yellow('remote'));
+    if (item.source !== 'bundled') tags.push(pc.yellow(item.source));
     if (item.subSkills.length) tags.push(pc.dim(`${item.subSkills.length} sub`));
     const tagText = tags.length ? ` (${tags.join(', ')})` : '';
     console.log(`  ${mark} ${pc.white(item.name)}${tagText}`);
@@ -171,6 +185,7 @@ export async function runSkillsInteractiveCommand(options = {}, { version = 'unk
     : [...state.skills.shared];
 
   const targetNames = (overrideTargets || state.harnesses.linked).map((id) => getHarnessById(id)?.name || id);
+  const syncedMetadata = await Promise.all(Object.entries(state.skills.synced).map(([name, entry]) => syncedSkillMetadata(name, entry)));
   const picked = await promptCustomSkillSelection(initialSelected, {
     title: overrideTargets
       ? `Skills override for ${targetNames.join(', ')}`
@@ -178,7 +193,8 @@ export async function runSkillsInteractiveCommand(options = {}, { version = 'unk
     subtitle: overrideTargets
       ? 'Edits apply as per-harness overrides on the selected harness(es) only.'
       : `Linked harnesses: ${targetNames.join(', ') || 'auto-detected'}`,
-    extraSkills: Object.keys(state.skills.remoteSources || {}),
+    extraSkills: [...new Set([...Object.keys(state.skills.remoteSources), ...syncedMetadata.map(({ name }) => name)])],
+    skillMetadata: new Map(syncedMetadata.map((meta) => [meta.name, meta])),
   });
 
   if (!picked) return null;
@@ -268,6 +284,28 @@ export async function runSkillsInteractiveCommand(options = {}, { version = 'unk
   return applied;
 }
 
+function addSkillsToSelection(state, names, target) {
+  const toAdd = new Set(names);
+  if (!target.isOverride) {
+    ensureLinkedHarnesses(state);
+    state.skills.shared = [...new Set([...state.skills.shared, ...toAdd])].sort();
+    for (const override of Object.values(state.harnesses.overrides)) {
+      override.add = override.add.filter((skill) => !toAdd.has(skill));
+    }
+    return state.harnesses.linked;
+  }
+  ensureLinkedHarnesses(state, target.ids);
+  const shared = new Set(state.skills.shared);
+  for (const harnessId of target.ids) {
+    const current = state.harnesses.overrides[harnessId] || { add: [], exclude: [] };
+    const add = [...new Set([...current.add, ...names.filter((name) => !shared.has(name))])].sort();
+    const exclude = current.exclude.filter((name) => !toAdd.has(name));
+    if (add.length || exclude.length) state.harnesses.overrides[harnessId] = { add, exclude };
+    else delete state.harnesses.overrides[harnessId];
+  }
+  return target.ids;
+}
+
 export async function runSkillsAddCommand(items = [], options = {}, { version = 'unknown' } = {}) {
   if (!items.length) {
     return requireInteractiveOrFlags(
@@ -313,7 +351,7 @@ export async function runSkillsAddCommand(items = [], options = {}, { version = 
         );
         remoteReports.push(remoteResult);
         for (const name of remoteResult.discovered) skillsToAdd.add(name);
-      } else if (bundledSet.has(token) || state.skills.remoteSources?.[token]) {
+      } else if (bundledSet.has(token) || Object.hasOwn(state.skills.remoteSources, token) || Object.hasOwn(state.skills.synced, token)) {
         skillsToAdd.add(token);
       } else {
         unknown.push(token);
@@ -325,33 +363,9 @@ export async function runSkillsAddCommand(items = [], options = {}, { version = 
     }
 
     const toAddList = [...skillsToAdd].sort();
-    if (target.isOverride) {
-      ensureLinkedHarnesses(state, target.ids);
-      const sharedSet = new Set(state.skills.shared);
-      for (const harnessId of target.ids) {
-        const current = state.harnesses.overrides[harnessId] || { add: [], exclude: [] };
-        const addSet = new Set(current.add);
-        const excludeSet = new Set(current.exclude);
-        for (const skill of toAddList) {
-          excludeSet.delete(skill);
-          if (!sharedSet.has(skill)) addSet.add(skill);
-        }
-        if (addSet.size || excludeSet.size) {
-          state.harnesses.overrides[harnessId] = { add: [...addSet].sort(), exclude: [...excludeSet].sort() };
-        } else {
-          delete state.harnesses.overrides[harnessId];
-        }
-      }
-    } else {
-      ensureLinkedHarnesses(state);
-      state.skills.shared = [...new Set([...state.skills.shared, ...toAddList])].sort();
-      for (const override of Object.values(state.harnesses.overrides)) {
-        override.add = (override.add || []).filter((skill) => !skillsToAdd.has(skill));
-      }
-    }
-
+    const harnessIds = addSkillsToSelection(state, toAddList, target);
     const syncResult = await syncStateSkillsToHarnesses(state, {
-      harnessIds: target.isOverride ? target.ids : state.harnesses.linked,
+      harnessIds,
       dryRun: Boolean(options.dryRun),
       force: Boolean(options.force),
       syncMode: options.syncMode ? normalizeSyncMode(options.syncMode) : state.syncMode,
@@ -382,6 +396,225 @@ export async function runSkillsAddCommand(items = [], options = {}, { version = 
   }
   if (!syncResult.ok) process.exitCode = 1;
   return syncResult;
+}
+
+async function findSkillDirectory(target, draftsDir) {
+  const direct = path.resolve(target);
+  let candidates = [direct];
+  if (!(await fs.stat(direct).catch((error) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  }))?.isDirectory() && path.basename(target) === target) {
+    const name = validateSkillName(target);
+    const roots = [
+      path.join(process.env.TAKOMI_TEST_HOME || os.homedir(), '.agents', 'skills'),
+      getHarnessById('pi').targets.skills,
+      ...detectHarnesses().map(({ targets }) => targets.skills),
+      getStoreSkillsDir(),
+      draftsDir,
+    ].filter(Boolean);
+    candidates = [...new Set(roots)].map((root) => path.join(root, name));
+  }
+  for (const candidate of candidates) {
+    try {
+      if ((await fs.stat(path.join(candidate, 'SKILL.md'))).isFile()) return candidate;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    }
+  }
+  throw new Error(`Could not find a skill directory with SKILL.md for "${target}".`);
+}
+
+function isChildPath(parent, candidate) {
+  const relative = path.relative(parent, candidate);
+  return Boolean(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+async function existingPath(filePath) {
+  try {
+    return await fs.lstat(filePath);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function checkAdoptionDestination(src, dest, sourceHash, recordedHash, force) {
+  const existing = await existingPath(dest);
+  const actual = existing?.isDirectory() ? await fs.realpath(dest) : dest;
+  if (actual === src) return false;
+  if (isChildPath(src, actual) || isChildPath(actual, src)) {
+    throw new Error(`The skill source and destination overlap: ${src} and ${dest}.`);
+  }
+  if (existing && !force) {
+    const hash = await hashPath(dest);
+    if (hash === sourceHash && existing.isDirectory()) return false;
+    if (hash !== recordedHash) throw new Error(`A manual or modified skill exists at ${dest}. Use --force to replace it.`);
+  }
+  return true;
+}
+
+async function replaceSkillDirectory(src, dest) {
+  const parent = path.dirname(dest);
+  await fs.ensureDir(parent);
+  const staging = await fs.mkdtemp(path.join(parent, '.takomi-adopt-'));
+  try {
+    const staged = path.join(staging, 'skill');
+    await copyOwnedTree(src, staged);
+    await fs.move(staged, dest, { overwrite: true });
+  } finally {
+    await fs.remove(staging);
+  }
+}
+
+async function reportLocalSkillChange(result, message, options, context) {
+  if (!options.json) {
+    console.log(result.dryRun ? pc.magenta(message) : pc.green(message));
+    if (result.sync) printSkillsSyncOutcome(result.sync, { force: options.force });
+  }
+  if (options.push && !result.dryRun) {
+    result.push = await runSyncPushCommand(null, { force: options.force, json: false, silent: Boolean(options.json) }, context);
+    result.ok &&= result.push.ok;
+  }
+  if (options.json) printJson(result);
+  if (!result.ok) process.exitCode = 1;
+  return result;
+}
+
+export async function runSkillsAdoptCommand(target, options = {}, { version, runProcess } = {}) {
+  const selection = resolveTargetHarnessIds(options.for);
+  if (selection.unknown.length) {
+    return requireInteractiveOrFlags(`Unknown harness(es): ${selection.unknown.join(', ')}`, 'takomi status', options);
+  }
+  const dryRun = Boolean(options.dryRun);
+  const adopt = async () => {
+    const { state } = await readState(version);
+    const config = await readSyncConfig();
+    const draftsDir = options.draftsDir !== undefined ? path.resolve(options.draftsDir) : config.draftsDir;
+    if (options.draft && !draftsDir) {
+      throw new Error('No drafts directory is set. Run `takomi sync config --drafts-dir <path>` or pass `--drafts-dir <path>`.');
+    }
+    const resolvedDir = await findSkillDirectory(target, draftsDir);
+    const name = validateSkillName(options.name || path.basename(resolvedDir));
+    const bundled = await listBundledSkillNames();
+    if (!options.force && bundled.includes(name)) throw new Error(`"${name}" is bundled. Choose another name with --name or use --force.`);
+    const src = await fs.realpath(resolvedDir);
+    const dest = path.resolve(getStoreSkillsDir(), name);
+    const destDraft = options.draft ? path.resolve(draftsDir, name) : null;
+    if (destDraft && (isChildPath(dest, destDraft) || isChildPath(destDraft, dest))) {
+      throw new Error('The store and draft skill directories overlap. Choose another drafts directory.');
+    }
+    const sourceHash = await hashPath(src);
+    const trackedHash = Object.hasOwn(state.skills.synced, name) ? state.skills.synced[name].hash : null;
+    const ownedHash = Object.hasOwn(state.skills.storeOwned, name) ? state.skills.storeOwned[name].hash : null;
+    const copyStore = await checkAdoptionDestination(src, dest, sourceHash, trackedHash || ownedHash, options.force);
+    const copyDraft = destDraft && destDraft !== dest
+      && await checkAdoptionDestination(src, destDraft, sourceHash, trackedHash, options.force);
+    const harnessIds = addSkillsToSelection(state, [name], selection);
+    const result = { ok: true, dryRun, name, source: resolvedDir, targetPath: dest, draftPath: destDraft, harnessIds };
+    if (dryRun) return result;
+
+    if (copyStore) await replaceSkillDirectory(src, dest);
+    if (copyDraft) await replaceSkillDirectory(src, destDraft);
+    const hash = await hashPath(dest);
+    const revision = bumpBundleRevision(config);
+    const now = new Date().toISOString();
+    state.skills.synced[name] = { origin: options.draft ? 'draft' : 'local', originHost: os.hostname(), hash, updatedAt: now, revision };
+    state.skills.storeOwned[name] = { source: 'synced', hash, targetPath: dest, installedAt: now };
+    for (const harnessId of harnessIds) {
+      const harness = getHarnessById(harnessId);
+      if (!harness?.targets?.skills) continue;
+      const harnessSkillPath = path.resolve(harness.targets.skills, name);
+      if (harnessSkillPath === path.resolve(resolvedDir) && !state.harnesses.owned?.[harnessId]?.[name]) {
+        state.harnesses.owned[harnessId] ??= {};
+        state.harnesses.owned[harnessId][name] = {
+          hash: await hashPath(harnessSkillPath),
+          targetPath: harnessSkillPath,
+          sourcePath: dest,
+          syncMethod: 'copy',
+          syncedAt: now,
+        };
+      }
+    }
+    const sync = await syncStateSkillsToHarnesses(state, {
+      harnessIds, force: options.force, syncMode: options.syncMode && normalizeSyncMode(options.syncMode),
+    });
+    await writeState(state, version);
+    await writeSyncConfig(config);
+    return { ...result, ok: sync.ok, revision, sync };
+  };
+
+  let result;
+  try {
+    result = dryRun ? await adopt() : await withStateLock(adopt);
+  } catch (error) {
+    return requireInteractiveOrFlags(error.message, 'takomi skills adopt ./my-skill', options);
+  }
+  return reportLocalSkillChange(result, `${dryRun ? 'Would adopt' : 'Adopted'} ${result.name}${options.draft ? ' as a draft' : ''}.`, options, { version, runProcess });
+}
+
+export async function runSkillsRenameCommand(oldName, newName, options = {}, { version, runProcess } = {}) {
+  const dryRun = Boolean(options.dryRun);
+  const rename = async () => {
+    const from = validateSkillName(oldName);
+    const to = validateSkillName(newName);
+    if (from === to) throw new Error('Choose a different name for the skill.');
+    const { state } = await readState(version);
+    const { skills, harnesses } = state;
+    if (!Object.hasOwn(skills.synced, from)) throw new Error(`"${from}" is not a synced skill. Adopt it first.`);
+    const config = await readSyncConfig();
+    const src = path.resolve(getStoreSkillsDir(), from);
+    const dest = path.resolve(getStoreSkillsDir(), to);
+    if (!(await existingPath(src))?.isDirectory()) throw new Error(`Skill directory not found: ${src}`);
+    if (!options.force && ((await listBundledSkillNames()).includes(to) || Object.hasOwn(skills.synced, to) || await existingPath(dest))) {
+      throw new Error(`"${to}" already exists. Use --force to replace it.`);
+    }
+    const draftSrc = config.draftsDir ? path.resolve(config.draftsDir, from) : null;
+    const draftDest = config.draftsDir ? path.resolve(config.draftsDir, to) : null;
+    const draftEntry = draftSrc && await existingPath(draftSrc);
+    if (draftEntry && !draftEntry.isDirectory()) throw new Error(`Not a draft skill directory: ${draftSrc}`);
+    const moveDraft = draftEntry && await fs.realpath(draftSrc) !== await fs.realpath(src);
+    if (moveDraft && [src, dest].some((storePath) => [draftSrc, draftDest].some((draftPath) => (
+      isChildPath(storePath, draftPath) || isChildPath(draftPath, storePath)
+    )))) throw new Error('The store and draft skill directories overlap. Choose another drafts directory.');
+    if (moveDraft && !options.force && await existingPath(draftDest)) {
+      throw new Error(`A draft already exists at ${draftDest}. Use --force to replace it.`);
+    }
+    const result = { ok: true, dryRun, from, to };
+    if (dryRun) return result;
+
+    await fs.move(src, dest, { overwrite: Boolean(options.force) });
+    if (moveDraft) await fs.move(draftSrc, draftDest, { overwrite: Boolean(options.force) });
+    const revision = bumpBundleRevision(config);
+    const now = new Date().toISOString();
+    const hash = await hashPath(dest);
+    skills.synced[to] = { ...skills.synced[from], hash, updatedAt: now, revision };
+    skills.storeOwned[to] = { source: 'synced', hash, targetPath: dest, installedAt: now };
+    delete skills.synced[from];
+    delete skills.storeOwned[from];
+    const replace = (names) => [...new Set(names.map((name) => name === from ? to : name))].sort();
+    skills.shared = replace(skills.shared);
+    for (const override of Object.values(harnesses.overrides)) {
+      override.add = replace(override.add);
+      override.exclude = replace(override.exclude).filter((name) => !override.add.includes(name));
+    }
+    skills.localMigrations.push({
+      id: `local:${from}->${to}:${Date.now()}`, kind: 'rename', from, to,
+      reason: 'Renamed locally', createdAt: now, sourceHost: os.hostname(),
+    });
+    const sync = await syncStateSkillsToHarnesses(state, { force: options.force });
+    await writeState(state, version);
+    await writeSyncConfig(config);
+    return { ...result, ok: sync.ok, revision, sync };
+  };
+
+  let result;
+  try {
+    result = dryRun ? await rename() : await withStateLock(rename);
+  } catch (error) {
+    return requireInteractiveOrFlags(error.message, 'takomi skills rename old-name new-name', options);
+  }
+  return reportLocalSkillChange(result, `${dryRun ? 'Would rename' : 'Renamed'} ${result.from} to ${result.to}.`, options, { version, runProcess });
 }
 
 export async function runSkillsRemoveCommand(items = [], options = {}, { version = 'unknown' } = {}) {
@@ -423,6 +656,25 @@ export async function runSkillsRemoveCommand(items = [], options = {}, { version
         override.add = (override.add || []).filter((skill) => !toRemove.has(skill));
         override.exclude = (override.exclude || []).filter((skill) => !toRemove.has(skill));
         if (!override.add.length && !override.exclude.length) delete state.harnesses.overrides[harnessId];
+      }
+      if (!options.dryRun) {
+        const storeDir = getStoreSkillsDir();
+        for (const skill of toRemove) {
+          const isSynced = Object.hasOwn(state.skills.synced || {}, skill);
+          const hasPreservedMigration = Object.values(state.skills.appliedMigrations || {}).some(
+            (entry) => entry.status === 'preserved-modified' && entry.from === skill,
+          );
+          if (isSynced || hasPreservedMigration) {
+            delete state.skills.synced[skill];
+            delete state.skills.storeOwned[skill];
+            await fs.remove(path.join(storeDir, skill)).catch(() => {});
+            for (const [migrationId, entry] of Object.entries(state.skills.appliedMigrations || {})) {
+              if (entry.status === 'preserved-modified' && entry.from === skill) {
+                delete state.skills.appliedMigrations[migrationId];
+              }
+            }
+          }
+        }
       }
     }
 

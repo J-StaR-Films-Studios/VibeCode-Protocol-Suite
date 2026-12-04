@@ -11,17 +11,22 @@ import { detectPiCommand, inspectRawPiSubagentsActivation } from '../pi-harness.
 import { inspectInstalledPiExtensions } from '../pi-installer.js';
 import { inspectPiOptionalFeatures } from '../pi-optional-features.js';
 import { detectPackageManager } from '../update-check.js';
+import { getPendingMigrationWarnings } from '../skills-migrations.js';
+import { getSyncConfigPath, listDraftSkills, readSyncConfig } from '../sync-config.js';
 import { printJson } from './common.js';
 
 export async function collectStatusSnapshot({ version, cwd = process.cwd() } = {}) {
   const { state, exists, migrated } = await readState(version);
-  const [piCli, piExtensions, piFeatures, rawSubagents, storeSkills] = await Promise.all([
+  const [piCli, piExtensions, piFeatures, rawSubagents, storeSkills, pendingMigrations, syncConfig] = await Promise.all([
     detectPiCommand(),
     inspectInstalledPiExtensions(state),
     inspectPiOptionalFeatures(),
     inspectRawPiSubagentsActivation({ cwd }),
     listStoreSkillNames(),
+    getPendingMigrationWarnings(state),
+    readSyncConfig(),
   ]);
+  const draftSkills = await listDraftSkills(syncConfig.draftsDir);
 
   const allHarnesses = listAllHarnesses();
   const linkedSet = new Set(state.harnesses.linked);
@@ -71,6 +76,16 @@ export async function collectStatusSnapshot({ version, cwd = process.cwd() } = {
       shared: state.skills.shared,
       storeCount: storeSkills.length,
       remoteSources: state.skills.remoteSources,
+      synced: state.skills.synced,
+      pendingMigrations,
+    },
+    sync: {
+      configPath: getSyncConfigPath(),
+      autoCatchUp: syncConfig.autoCatchUp,
+      bundleRevision: syncConfig.bundleRevision,
+      draftsDir: syncConfig.draftsDir,
+      draftSkills,
+      peers: syncConfig.peers,
     },
     harnesses,
   };
@@ -122,12 +137,28 @@ export async function runStatusCommand({ version, json = false } = {}) {
 
   // Skills section
   console.log(pc.cyan('\nSkills'));
-  const remoteCount = Object.keys(snapshot.skills.remoteSources || {}).length;
-  console.log(`  Shared:     ${pc.white(String(snapshot.skills.shared.length))} selected${remoteCount ? pc.dim(` (${remoteCount} remote)`) : ''}`);
+  const remoteCount = Object.keys(snapshot.skills.remoteSources).length;
+  const syncedCount = Object.keys(snapshot.skills.synced).length;
+  const skillCounts = [];
+  if (remoteCount) skillCounts.push(`${remoteCount} remote`);
+  if (syncedCount) skillCounts.push(`${syncedCount} synced`);
+  console.log(`  Shared:     ${pc.white(String(snapshot.skills.shared.length))} selected${skillCounts.length ? pc.dim(` (${skillCounts.join(', ')})`) : ''}`);
   if (snapshot.skills.shared.length > 0) {
     const preview = snapshot.skills.shared.slice(0, 12).join(', ');
     const more = snapshot.skills.shared.length > 12 ? ` (+${snapshot.skills.shared.length - 12} more)` : '';
     console.log(pc.dim(`              ${preview}${more}`));
+  }
+
+  const { peers, draftSkills } = snapshot.sync;
+  const { pendingMigrations } = snapshot.skills;
+  if (peers.length || draftSkills.length || pendingMigrations.length) {
+    console.log(pc.cyan('\nSync'));
+    const pullOnlyCount = peers.filter(({ transport }) => transport === 'pull-only').length;
+    console.log(`  Peers:      ${peers.length} configured${pullOnlyCount ? ` (${pullOnlyCount} pull-only)` : ''}`);
+    if (draftSkills.length) console.log(`  Drafts:     ${draftSkills.length} uncurated (${draftSkills.join(', ')})`);
+    for (const { from, to } of pendingMigrations) {
+      console.log(pc.yellow(`  ! Kept modified skill '${from}'${to ? ` after migrating to '${to}'` : ''}. Run 'takomi skills remove ${from}' or 'takomi refresh --force' when ready.`));
+    }
   }
 
   // Harnesses table
