@@ -67,7 +67,7 @@ export async function runPiStatusCommand({ version = 'unknown', json = false } =
   console.log(pc.magenta('\nPi Harness Status\n'));
   console.log(`  Pi CLI: ${piCli.installed ? pc.green(`${piCli.version || 'installed'}`) + pc.dim(` (${piCli.path})`) : pc.yellow('not installed')}`);
 
-  console.log(pc.cyan('\n  Bundled extensions'));
+  console.log(pc.cyan('\n  Pi extensions'));
   for (const ext of extensions) {
     const mark = ext.installed ? pc.green('[x]') : pc.dim('[ ]');
     const tags = [ext.core ? 'core' : 'optional'];
@@ -147,7 +147,7 @@ export async function runPiExtensionsCommand(options = {}, { version = 'unknown'
         force: Boolean(options.force),
         deselectedIds: disableList,
       });
-      const val = await validatePiHarnessInstall(res.desired);
+      const val = await validatePiHarnessInstall(res.desired, { packageErrors: res.packageErrors });
       await writeState(lockedState, version);
       return { result: res, validation: val };
     });
@@ -180,7 +180,7 @@ export async function runPiExtensionsCommand(options = {}, { version = 'unknown'
   const response = await prompts({
     type: 'multiselect',
     name: 'extensions',
-    message: 'Toggle bundled Pi extensions (untick to uninstall):',
+    message: 'Toggle Pi extensions (untick to uninstall):',
     choices: available.map((ext) => {
       const tags = [ext.core ? 'core' : 'optional'];
       if (ext.installed) tags.push('installed');
@@ -257,7 +257,7 @@ export async function runPiExtensionsCommand(options = {}, { version = 'unknown'
       force: effectiveForce,
       deselectedIds,
     });
-    const val = await validatePiHarnessInstall(res.desired);
+    const val = await validatePiHarnessInstall(res.desired, { packageErrors: res.packageErrors });
     await writeState(lockedState, version);
     return { result: res, validation: val };
   });
@@ -381,10 +381,10 @@ export async function runPiUpdateCommand(options = {}, { version = 'unknown', st
     if (!options.skipCli) {
       report.cli = await withSpinner(
         'Updating Pi CLI...',
-        () => updatePiCliPackage({ quiet }),
+        updatePiCliPackage,
         { silent: quiet },
       );
-      if (!quiet) printPiInstallResult(report.cli);
+      if (!quiet) printPiInstallResult(report.cli, 'update');
       if (!report.cli.ok) report.ok = false;
     }
 
@@ -404,7 +404,7 @@ export async function runPiUpdateCommand(options = {}, { version = 'unknown', st
       () => reconcilePiHarness(state, desired, { version, dryRun: false, force: Boolean(options.force) }),
       { silent: quiet },
     );
-    const validation = await validatePiHarnessInstall(reconciled.desired);
+    const validation = await validatePiHarnessInstall(reconciled.desired, { packageErrors: reconciled.packageErrors });
     report.extensions = { ...reconciled, validation };
     if (!validation.ok) report.ok = false;
     if (!quiet) printPiReconcileSummary(reconciled, validation);

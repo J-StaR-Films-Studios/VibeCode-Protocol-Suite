@@ -15,6 +15,16 @@ function getPathEntries() {
   return (process.env.PATH || '').split(path.delimiter).filter(Boolean);
 }
 
+function isExecutable(file) {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    if (process.platform !== 'win32') fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function commandExists(command) {
   const pathEntries = getPathEntries();
 
@@ -32,7 +42,7 @@ function commandExists(command) {
     : pathEntries.map((entry) => path.join(entry, command));
 
   for (const candidate of manualCandidates) {
-    if (fs.existsSync(candidate)) return { found: true, path: candidate };
+    if (isExecutable(candidate)) return { found: true, path: candidate };
   }
 
   const probe = process.platform === 'win32'
@@ -252,23 +262,17 @@ export async function inspectPiSubagentsDependency(home = getHome()) {
 
 export async function detectPiCommand(options = {}) {
   const { includeVersion = true } = options;
-  const binary = commandExists('pi');
-  if (!binary.found) {
-    return { installed: false, path: null, version: null };
-  }
+  // The installer can leave its launcher outside the current shell's PATH.
+  const managedLauncher = path.join(process.env.PI_CODING_AGENT_DIR || getPiAgentRoot(), 'bin', process.platform === 'win32' ? 'pi.cmd' : 'pi');
+  const command = commandExists('pi').path || (isExecutable(managedLauncher) ? managedLauncher : null);
+  if (!command) return { installed: false, path: null, version: null };
+  if (!includeVersion) return { installed: true, path: command, version: null };
 
-  if (!includeVersion) {
-    return { installed: true, path: binary.path, version: null };
-  }
-
-  const versionProbe = process.platform === 'win32'
-    ? spawnSync('powershell', ['-NoProfile', '-Command', `& '${(binary.path || 'pi').replace(/'/g, "''")}' --version`], { stdio: 'pipe', encoding: 'utf8' })
-    : spawnSync(binary.path || 'pi', ['--version'], { stdio: 'pipe', encoding: 'utf8' });
-  const output = [versionProbe.stdout, versionProbe.stderr].filter(Boolean).join('\n').trim();
+  const versionProbe = runCommand(command, ['--version']);
   return {
     installed: true,
-    path: binary.path,
-    version: versionProbe.status === 0 ? (output || null) : null,
+    path: command,
+    version: versionProbe.status === 0 ? (versionProbe.stdout?.trim() || null) : null,
   };
 }
 
@@ -345,9 +349,12 @@ export function resolveCommandForSpawn(command, args = []) {
   if (process.platform !== 'win32') return { command, args };
   if (/\.(exe|com)$/i.test(command)) return { command, args };
 
+  // cmd /s strips the outer quotes. Keep Node from re-escaping the inner quotes around shim paths.
+  const line = [command, ...args].map(quoteWindowsCommandArg).join(' ');
   return {
     command: 'cmd.exe',
-    args: ['/d', '/s', '/c', [command, ...args].map(quoteWindowsCommandArg).join(' ')],
+    args: ['/d', '/s', '/c', `"${line}"`],
+    windowsVerbatimArguments: true,
   };
 }
 
@@ -356,6 +363,7 @@ export function runCommand(command, args, options = {}) {
   return spawnSync(resolved.command, resolved.args, {
     stdio: options.inherit ? 'inherit' : 'pipe',
     encoding: 'utf8',
+    windowsVerbatimArguments: resolved.windowsVerbatimArguments,
     shell: false,
   });
 }
@@ -367,6 +375,7 @@ export function runCommandAsync(command, args, options = {}) {
     const resolved = resolveCommandForSpawn(command, args);
     const child = spawn(resolved.command, resolved.args, {
       stdio: options.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+      windowsVerbatimArguments: resolved.windowsVerbatimArguments,
       shell: false,
       windowsHide: !options.inherit,
     });
@@ -387,6 +396,7 @@ function runCommandWithTimeout(command, args, timeoutMs, { onOutput } = {}) {
     const resolved = resolveCommandForSpawn(command, args);
     const child = spawn(resolved.command, resolved.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
+      windowsVerbatimArguments: resolved.windowsVerbatimArguments,
       shell: false,
       windowsHide: true,
     });
@@ -433,49 +443,55 @@ function getNpmCommands() {
   return process.platform === 'win32' ? ['npm.cmd', 'npm'] : ['npm'];
 }
 
-async function installOrUpdatePiCli({ force = false, quiet = false } = {}) {
-  const before = await detectPiCommand();
-  if (before.installed && !force) {
-    return { ok: true, changed: false, version: before.version, report: `Pi ${before.version || ''}`.trim() };
-  }
-
+async function installPiCli() {
   let lastError = 'Unknown install failure.';
   for (const command of getNpmCommands()) {
-    const result = await runCommandAsync(command, ['install', '-g', '@earendil-works/pi-coding-agent'], { inherit: false });
+    const result = await runCommandAsync(command, ['install', '-g', '--ignore-scripts', '@earendil-works/pi-coding-agent']);
     if (result.status === 0) {
-      const after = await detectPiCommand();
-      if (after.installed) {
-        return {
-          ok: true,
-          changed: true,
-          report: (result.stdout || result.stderr || (force ? 'Updated Pi.' : 'Installed Pi.')).trim(),
-          version: after.version,
-          action: force ? 'Updated' : 'Installed',
-        };
-      }
-      lastError = 'npm install reported success, but pi was still not detected on PATH.';
-      continue;
+      const { version } = await detectPiCommand();
+      return version
+        ? { ok: true, changed: true, version, action: 'Installed', report: 'Installed with npm. For pinned dependencies, use the managed installer at https://pi.dev.' }
+        : { ok: false, changed: false, report: 'npm finished, but Pi did not report a version. Check that `pi --version` works in your shell.' };
     }
-    lastError = [result.stdout, result.stderr].filter(Boolean).join('\n').trim() || lastError;
+    lastError = [result.stdout, result.stderr].filter(Boolean).join('\n').trim() || result.error?.message || lastError;
   }
 
   return { ok: false, changed: false, report: lastError };
 }
 
-export async function ensurePiInstalled(options = {}) {
-  return installOrUpdatePiCli({ force: false, ...options });
+export async function ensurePiInstalled() {
+  const pi = await detectPiCommand();
+  if (!pi.installed) return installPiCli();
+  return pi.version
+    ? { ok: true, changed: false, version: pi.version }
+    : { ok: false, changed: false, report: `Could not run \`pi --version\` using ${pi.path}. Repair this installation and retry.` };
 }
 
-export async function updatePiCliPackage(options = {}) {
-  return installOrUpdatePiCli({ force: true, ...options });
-}
+export async function updatePiCliPackage() {
+  const before = await detectPiCommand();
+  if (!before.installed) return installPiCli();
 
-export function printPiInstallResult(result) {
-  if (result.ok) {
-    console.log(pc.green(`+ ${result.action || (result.changed ? 'Installed' : 'Verified')} Pi${result.version ? ` (${result.version})` : ''}`));
-    return;
+  // Pi knows which updater owns this installation. --self also works on older releases.
+  const result = await runCommandAsync(before.path, ['update', '--self']);
+  const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+  if (result.status !== 0) {
+    return { ok: false, changed: false, report: output || result.error?.message || '`pi update --self` failed.' };
   }
-  console.log(pc.red('x Failed to install Pi'));
+
+  const after = await detectPiCommand();
+  if (!after.version) {
+    return { ok: false, changed: false, report: 'Pi finished updating, but its version could not be verified. Check that `pi --version` works in your shell.' };
+  }
+  const changed = Boolean(before.version && before.version !== after.version);
+  return { ok: true, changed, version: after.version, action: changed ? 'Updated' : 'Verified', report: output };
+}
+
+export function printPiInstallResult(result, operation = 'set up') {
+  if (result.ok) {
+    console.log(pc.green(`+ ${result.action || 'Verified'} Pi${result.version ? ` (${result.version})` : ''}`));
+  } else {
+    console.log(pc.red(`x Could not ${operation} Pi`));
+  }
   if (result.report) console.log(pc.dim(result.report.split(/\r?\n/).slice(-8).join('\n')));
 }
 
@@ -674,6 +690,7 @@ export async function launchTakomiHarness(cwd = process.cwd(), { onNeedsSetup } 
       cwd,
       stdio: 'inherit',
       env,
+      windowsVerbatimArguments: resolved.windowsVerbatimArguments,
       shell: false,
       windowsHide: false,
     });

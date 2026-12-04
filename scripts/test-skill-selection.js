@@ -173,7 +173,7 @@ try {
 
   // 5. Granular Pi extension selection, dependencies, user-file preservation, and empty persistence (S2, S4, S14)
   const defaultPiExt = piInstaller.getDefaultPiExtensionIds({ platform: 'win32' });
-  assert.deepEqual(defaultPiExt, ['takomi-context-manager', 'takomi-runtime', 'takomi-subagents', 'takomi-vault']);
+  assert.deepEqual(defaultPiExt, ['pi-codex-image-gen', 'takomi-context-manager', 'takomi-runtime', 'takomi-subagents', 'takomi-vault']);
   assert.equal(defaultPiExt.includes('notify-sound'), false, 'notify-sound must be optional');
   assert.equal(defaultPiExt.includes('oauth-router'), false, 'oauth-router must be optional');
   assert.equal(defaultPiExt.includes('antigravity-provider'), false, 'antigravity-provider must be optional');
@@ -203,7 +203,8 @@ try {
   await fs.outputFile(userAgentPath, '# Custom User Agent\n');
   await fs.outputFile(collidingAgentPath, '# User-Owned Colliding Coder Agent\n');
   const piState = stateMod.createDefaultState('test');
-  const installRes = await piInstaller.reconcilePiHarness(piState, [...defaultPiExt, 'notify-sound'], {
+  const bundledCore = defaultPiExt.filter((id) => id !== 'pi-codex-image-gen');
+  const installRes = await piInstaller.reconcilePiHarness(piState, [...bundledCore, 'notify-sound'], {
     version: 'test',
     home: testHome,
     force: true,

@@ -121,7 +121,7 @@ function printInstallPlan(plan) {
 
   if (plan.configurePi) {
     console.log(pc.cyan('  Pi Harness'));
-    console.log(`    Pi CLI:      ${plan.piCliInstalled ? 'already installed' : 'will install @earendil-works/pi-coding-agent'}`);
+    console.log(`    Pi CLI:      ${plan.piCliInstalled ? 'already installed' : 'will install with npm'}`);
     console.log(`    Extensions:  ${plan.piExtensions.length ? plan.piExtensions.join(', ') : 'none'}`);
     if (plan.piPreview.added.length) console.log(pc.green(`      + add:     ${plan.piPreview.added.join(', ')}`));
     if (plan.piPreview.updated.length) console.log(pc.cyan(`      ~ update:  ${plan.piPreview.updated.join(', ')}`));
@@ -557,7 +557,7 @@ export async function runSetupCommand(target, options = {}, { version = 'unknown
       if (!options.json) console.log(pc.cyan('Setting up Pi harness...'));
       const piInstall = await withSpinner(
         'Checking Pi CLI...',
-        () => ensurePiInstalled({ quiet: Boolean(options.json) }),
+        ensurePiInstalled,
         { silent: Boolean(options.json) },
       );
       if (!options.json) printPiInstallResult(piInstall);
@@ -584,7 +584,7 @@ export async function runSetupCommand(target, options = {}, { version = 'unknown
         () => reconcilePiHarness(lockedState, plan.piExtensions, { version, dryRun: false, force: forcePi, deselectedIds: deselectedPiExtensions }),
         { silent: Boolean(options.json) },
       );
-      const validation = await validatePiHarnessInstall(piResult.desired);
+      const validation = await validatePiHarnessInstall(piResult.desired, { packageErrors: piResult.packageErrors });
       if (!validation.ok) out.ok = false;
       if (!options.json) printPiReconcileSummary(piResult, validation);
 

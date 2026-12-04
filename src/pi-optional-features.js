@@ -80,9 +80,15 @@ function packageMatches(entry, packageSpec) {
   return packageIdentity(source) === packageIdentity(packageSpec);
 }
 
-async function readGlobalPiSettings(home = process.env.TAKOMI_TEST_HOME || os.homedir()) {
+export function getPiPackageSettingsPath(home) {
+  return process.env.PI_CODING_AGENT_DIR
+    ? path.resolve(process.env.PI_CODING_AGENT_DIR, 'settings.json')
+    : getPiGlobalTargets(home).settings;
+}
+
+async function readGlobalPiSettings(home) {
   try {
-    return await fs.readJson(getPiGlobalTargets(home).settings);
+    return await fs.readJson(getPiPackageSettingsPath(home));
   } catch {
     return {};
   }
@@ -93,9 +99,9 @@ export async function getInstalledPiPackageSpecs(home = process.env.TAKOMI_TEST_
   return Array.isArray(settings.packages) ? settings.packages : [];
 }
 
-export async function isPiPackageInstalled(packageSpec, home = process.env.TAKOMI_TEST_HOME || os.homedir()) {
+export async function findPiPackageEntry(packageSpec, home) {
   const packages = await getInstalledPiPackageSpecs(home);
-  return packages.some((entry) => packageMatches(entry, packageSpec));
+  return packages.find((entry) => packageMatches(entry, packageSpec));
 }
 
 export async function inspectPiOptionalFeatures({ home = process.env.TAKOMI_TEST_HOME || os.homedir(), platform = process.platform } = {}) {
@@ -119,7 +125,7 @@ export async function installPiPackage(packageSpec, { home = process.env.TAKOMI_
   const pi = await detectPiCommand({ includeVersion: false });
   if (!pi.installed) return { ok: false, changed: false, report: 'Pi is not installed.' };
 
-  if (await isPiPackageInstalled(packageSpec, home)) {
+  if (await findPiPackageEntry(packageSpec, home)) {
     return { ok: true, changed: false, report: `${packageSpec} is already listed in Pi settings.` };
   }
 
@@ -134,7 +140,7 @@ export async function installPiPackage(packageSpec, { home = process.env.TAKOMI_
 }
 
 export async function uninstallPiPackage(packageSpec, { home = process.env.TAKOMI_TEST_HOME || os.homedir() } = {}) {
-  if (!await isPiPackageInstalled(packageSpec, home)) {
+  if (!await findPiPackageEntry(packageSpec, home)) {
     return { ok: true, changed: false, report: `${packageSpec} is not installed.` };
   }
 
@@ -142,14 +148,14 @@ export async function uninstallPiPackage(packageSpec, { home = process.env.TAKOM
   if (pi.installed) {
     const command = pi.path || 'pi';
     const result = await runCommandAsync(command, ['remove', packageSpec]);
-    if (result.status === 0 && !(await isPiPackageInstalled(packageSpec, home))) {
+    if (result.status === 0 && !(await findPiPackageEntry(packageSpec, home))) {
       const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
       return { ok: true, changed: true, report: output || `Removed ${packageSpec}.` };
     }
   }
 
-  // Fallback: remove matching package entry from ~/.pi/agent/settings.json with backup.
-  const settingsPath = getPiGlobalTargets(home).settings;
+  // If Pi can't remove it, back up the active settings and remove the matching declaration.
+  const settingsPath = getPiPackageSettingsPath(home);
   if (!await fs.pathExists(settingsPath)) {
     return { ok: true, changed: false, report: `${packageSpec} is not listed in Pi settings.` };
   }

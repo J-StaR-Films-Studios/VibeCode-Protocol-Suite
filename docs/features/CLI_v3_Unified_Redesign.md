@@ -7,7 +7,7 @@ Replace the fragmented multi-manifest Takomi CLI (`manifest.json`, `skills-manif
 - Tracks all Pi extensions, optional packs, skills, and linked harnesses in one state file (`~/.takomi/state.json`).
 - Makes first-time setup obvious via one guided `takomi setup` command with a dry-run install plan preview before writing.
 - Works both interactively (upgraded TUI picker with search, presets, and diff markers) and non-interactively via explicit flags, `--dry-run`, `--yes`, and `--json` for coding agents and scripts.
-- Lets users toggle and uninstall every bundled Pi extension individually, with Core (`takomi-runtime`, `takomi-subagents`, `takomi-context-manager`, `takomi-vault`) checked by default and optional extensions (`oauth-router`, `notify-sound`, `antigravity-provider`, `takomi-computer-use`) unchecked by default.
+- Lets users toggle each Pi extension individually. Core selects `takomi-runtime`, `takomi-subagents`, `takomi-context-manager`, `takomi-vault`, and the Pi-managed `pi-codex-image-gen` package. Existing installs keep their saved extension selections.
 - Uses a shared default skills list with per-harness `add` and `exclude` overrides (`--for <harness>`).
 - Fetches remote GitHub skills via single-request tarball downloads (`codeload.github.com`) with `git clone --depth 1` fallback and atomic temp staging.
 
@@ -30,4 +30,4 @@ Replace the fragmented multi-manifest Takomi CLI (`manifest.json`, `skills-manif
 1. First read in `src/state.js` loads `~/.takomi/state.json` or migrates legacy `manifest.json`, `skills-manifest.json`, and `pi-manifest.json`.
 2. Bundled and remote skills are staged into `~/.takomi/skills/` with SHA-256 ownership hashes (`src/owned-tree.js` using `lstat`).
 3. For each linked harness, `resolveEffectiveSkillsForHarness(state, harnessId)` computes `(shared - exclude) + add`, and `syncSkillsList()` materializes links or copies into the harness skills directory while preserving manual and modified skills.
-4. Bundled Pi extensions are reconciled individually into `~/.pi/agent/extensions/<id>`, pruning only unmodified Takomi-owned extensions when deselected.
+4. Takomi copies bundled extensions into `~/.pi/agent/extensions/<id>` and asks Pi to install package-backed extensions into the active agent directory. The existing `state.pi.ownedExtensions` records a hash of the package declaration so deselection preserves manual installs and, unless forced, changes such as user pins or filters. No database or state schema change is needed.

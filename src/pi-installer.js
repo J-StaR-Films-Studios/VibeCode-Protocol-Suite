@@ -4,7 +4,8 @@ import path from 'path';
 import pc from 'picocolors';
 import { PATHS } from './utils.js';
 import { getPiGlobalTargets } from './pi-harness.js';
-import { hashPath, copyOwnedTree, normalizeOwnedMap } from './owned-tree.js';
+import { hashPath, copyOwnedTree, normalizeOwnedMap, sha256 } from './owned-tree.js';
+import { findPiPackageEntry, getPiPackageSettingsPath, installPiPackage, uninstallPiPackage } from './pi-optional-features.js';
 import { disableComputerUse } from './computer-use/setup.js';
 
 export const BUNDLED_PI_EXTENSIONS = [
@@ -75,8 +76,20 @@ export const BUNDLED_PI_EXTENSIONS = [
   },
 ];
 
+const PI_PACKAGE_EXTENSIONS = [
+  {
+    id: 'pi-codex-image-gen',
+    title: 'Codex Image Generation',
+    packageSpec: 'npm:pi-codex-image-gen',
+    core: true,
+    defaultEnabled: true,
+    requires: [],
+    description: 'Generate and edit images in Pi with a ChatGPT subscription login.',
+  },
+];
+
 export function getExtensionCatalog({ platform = process.platform } = {}) {
-  return BUNDLED_PI_EXTENSIONS.map((ext) => ({
+  return [...BUNDLED_PI_EXTENSIONS, ...PI_PACKAGE_EXTENSIONS].map((ext) => ({
     ...ext,
     available: !ext.platform || ext.platform === platform,
   }));
@@ -289,6 +302,21 @@ export async function inspectInstalledPiExtensions(state, { home = process.env.T
   const results = [];
 
   for (const ext of getExtensionCatalog({ platform })) {
+    if (ext.packageSpec) {
+      const entry = await findPiPackageEntry(ext.packageSpec, home);
+      const settingsPath = getPiPackageSettingsPath(home);
+      const ownedEntry = owned[ext.id];
+      const managed = ownedEntry?.targetPath === settingsPath;
+      results.push({
+        ...ext,
+        path: settingsPath,
+        installed: Boolean(entry),
+        managed,
+        enabled: enabledSet.has(ext.id) || Boolean(entry),
+        modified: Boolean(entry && managed && sha256(JSON.stringify(entry)) !== ownedEntry.hash),
+      });
+      continue;
+    }
     const dest = path.join(targets.extensions, ext.id);
     const existsOnDisk = Boolean(await fs.lstat(dest).catch(() => null));
     const ownedEntry = owned[ext.id];
@@ -344,6 +372,7 @@ export async function reconcilePiHarness(state, selectedIds, options = {}) {
   const removed = [];
   const preservedModified = [];
   const preservedManual = [];
+  const packageErrors = [];
 
   // 1. Prune deselected bundled extensions (only if Takomi-owned or unmodified bundled)
   const catalogIds = new Set(BUNDLED_PI_EXTENSIONS.map((ext) => ext.id));
@@ -382,7 +411,8 @@ export async function reconcilePiHarness(state, selectedIds, options = {}) {
   }
 
   // 2. Install or update selected bundled extensions
-  for (const extId of desired) {
+  const bundledDesired = BUNDLED_PI_EXTENSIONS.filter((ext) => desiredSet.has(ext.id));
+  for (const { id: extId } of bundledDesired) {
     const src = path.join(srcRoot, 'extensions', extId);
     const dest = path.join(targets.extensions, extId);
     if (!await fs.pathExists(src)) continue;
@@ -419,9 +449,47 @@ export async function reconcilePiHarness(state, selectedIds, options = {}) {
     added.push(extId);
   }
 
+  // Pi owns package files. Track the settings entry so user pins and filters are preserved.
+  for (const { id, packageSpec } of PI_PACKAGE_EXTENSIONS) {
+    const entry = await findPiPackageEntry(packageSpec, home);
+    const settingsPath = getPiPackageSettingsPath(home);
+    if (desiredSet.has(id)) {
+      if (entry) {
+        unchanged.push(id);
+      } else if (dryRun) {
+        added.push(id);
+      } else {
+        const result = await installPiPackage(packageSpec, { home });
+        const installed = result.ok && await findPiPackageEntry(packageSpec, home);
+        if (installed) {
+          nextOwned[id] = { hash: sha256(JSON.stringify(installed)), targetPath: settingsPath };
+          added.push(id);
+        } else {
+          packageErrors.push({ id, report: result.ok ? `${packageSpec} is missing from Pi settings after installation.` : result.report });
+        }
+      }
+    } else if (!entry) {
+      delete nextOwned[id];
+    } else if (previousOwned[id]?.targetPath !== settingsPath) {
+      preservedManual.push(id);
+    } else if (!force && sha256(JSON.stringify(entry)) !== previousOwned[id].hash) {
+      preservedModified.push(id);
+    } else {
+      if (!dryRun) {
+        const result = await uninstallPiPackage(packageSpec, { home });
+        if (!result.ok) {
+          packageErrors.push({ id, report: result.report });
+          continue;
+        }
+      }
+      delete nextOwned[id];
+      removed.push(id);
+    }
+  }
+
   // 3. Shared Pi runtime support assets + always persist state.pi (including empty selection)
   const needsCore = desiredSet.has('takomi-runtime') || desiredSet.has('takomi-subagents');
-  const needsAny = desired.length > 0;
+  const needsAny = bundledDesired.length > 0;
   const ownedAssets = { ...(state?.pi?.ownedAssets || {}) };
   const previousSettingsHash = await hashPath(targets.settings);
   const previousRoutingPolicyHash = await hashPath(targets.routingPolicy);
@@ -487,27 +555,32 @@ export async function reconcilePiHarness(state, selectedIds, options = {}) {
     removed: removed.sort(),
     preservedModified: [...new Set(preservedModified)].sort(),
     preservedManual: [...new Set(preservedManual)].sort(),
+    packageErrors,
     resolution,
   };
 }
 
-export async function validatePiHarnessInstall(selectedIds = [], { home = process.env.TAKOMI_TEST_HOME || os.homedir() } = {}) {
+export async function validatePiHarnessInstall(selectedIds = [], { home = process.env.TAKOMI_TEST_HOME || os.homedir(), packageErrors = [] } = {}) {
   const targets = getPiGlobalTargets(home);
   const missingExtensions = [];
+  let needsBundledAssets = false;
   for (const extId of selectedIds) {
-    if (!await fs.pathExists(path.join(targets.extensions, extId))) {
-      missingExtensions.push(extId);
-    }
+    const packageSpec = PI_PACKAGE_EXTENSIONS.find((ext) => ext.id === extId)?.packageSpec;
+    if (!packageSpec) needsBundledAssets = true;
+    const installed = packageSpec
+      ? await findPiPackageEntry(packageSpec, home)
+      : await fs.pathExists(path.join(targets.extensions, extId));
+    if (!installed) missingExtensions.push(extId);
   }
   const needsCore = selectedIds.includes('takomi-runtime') || selectedIds.includes('takomi-subagents');
   const core = !needsCore || await fs.pathExists(path.join(path.dirname(targets.root), 'src', 'pi-takomi-core'));
   const piSubagentsModule = !needsCore || await fs.pathExists(path.join(targets.root, 'node_modules', 'pi-subagents'));
-  const prompts = selectedIds.length === 0 || await fs.pathExists(targets.prompts);
-  const agents = selectedIds.length === 0 || await fs.pathExists(targets.agents);
-  const themes = selectedIds.length === 0 || await fs.pathExists(targets.themes);
+  const prompts = !needsBundledAssets || await fs.pathExists(targets.prompts);
+  const agents = !needsBundledAssets || await fs.pathExists(targets.agents);
+  const themes = !needsBundledAssets || await fs.pathExists(targets.themes);
 
   return {
-    ok: missingExtensions.length === 0 && core && piSubagentsModule && prompts && agents && themes,
+    ok: packageErrors.length === 0 && missingExtensions.length === 0 && core && piSubagentsModule && prompts && agents && themes,
     missingExtensions,
     core,
     piSubagentsModule,
@@ -526,11 +599,14 @@ export function printPiReconcileSummary(result, validation) {
   if (result.removed.length) console.log(pc.yellow(`  Removed:   ${result.removed.join(', ')}`));
   if (result.preservedModified.length) console.log(pc.yellow(`  Preserved modified: ${result.preservedModified.join(', ')}`));
   if (result.preservedManual.length) console.log(pc.yellow(`  Preserved manual:   ${result.preservedManual.join(', ')}`));
+  for (const { id, report } of result.packageErrors) {
+    console.log(pc.yellow(`  Could not reconcile ${id}: ${report.split(/\r?\n/).slice(-4).join('\n')}`));
+  }
   for (const warning of result.resolution?.warnings || []) {
     console.log(pc.dim(`  Note: ${warning}`));
   }
-  if (validation && !validation.ok) {
+  if (validation && !validation.ok && !result.packageErrors.length) {
     console.log(pc.yellow(`  Check needed: missing ${validation.missingExtensions.join(', ') || 'support assets'}`));
   }
-  console.log(pc.dim('  Preserved user config: settings.json, takomi/model-routing.md, session state.'));
+  console.log(pc.dim('  Preserved routing policy, session state, and unrelated Pi settings.'));
 }

@@ -55,9 +55,9 @@ Model-friendly / non-interactive examples:
 program
   .command('setup [target]')
   .description('Guided setup wizard, or non-interactive setup via flags (targets: pi, skills, all, computer-use)')
-  .option('--pi', 'Configure Pi CLI and bundled extensions')
+  .option('--pi', 'Configure Pi CLI and extensions')
   .option('--no-pi', 'Skip Pi configuration')
-  .option('--pi-ext <list>', 'Bundled Pi extensions: core, all, none, or comma-separated IDs')
+  .option('--pi-ext <list>', 'Pi extensions: core, all, none, or comma-separated IDs')
   .option('--pi-features <list>', 'Optional external Pi packs: recommended, all, none, or comma-separated IDs')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
   .option('--skills <list>', 'Shared skills: core, all, none, or comma-separated skill names')
@@ -159,7 +159,7 @@ piCmd
 piCmd
   .command('setup')
   .description('Install Pi CLI and configure Takomi extensions and feature packs')
-  .option('--pi-ext <list>', 'Bundled Pi extensions: core, all, none, or comma-separated IDs')
+  .option('--pi-ext <list>', 'Pi extensions: core, all, none, or comma-separated IDs')
   .option('--pi-features <list>', 'Optional external Pi packs: recommended, all, none, or comma-separated IDs')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
   .option('-f, --force', 'Overwrite locally modified Takomi extensions')
@@ -171,7 +171,7 @@ piCmd
 piCmd
   .command('extensions')
   .alias('ext')
-  .description('Enable, disable, or uninstall bundled Pi extensions')
+  .description('Enable, disable, or uninstall Takomi-selected Pi extensions')
   .option('--preset <name>', 'Extension preset: core, all, or none')
   .option('--enable <ids>', 'Comma-separated extension IDs to enable')
   .option('--disable <ids>', 'Comma-separated extension IDs to disable/uninstall')
@@ -195,7 +195,7 @@ piCmd
 piCmd
   .command('update')
   .description('Update Pi CLI, enabled Takomi extensions, and Pi-managed packages')
-  .option('--skip-cli', 'Do not run global Pi CLI npm update')
+  .option('--skip-cli', 'Skip installing or self-updating Pi')
   .option('--skip-packages', 'Do not run `pi update --extensions`')
   .option('-f, --force', 'Overwrite locally modified Takomi extensions')
   .option('--json', 'Output machine-readable JSON')
@@ -240,9 +240,9 @@ projectCmd
 program
   .command('refresh [target]')
   .alias('update')
-  .description('Update Takomi CLI and refresh enabled Pi extensions and synced skills (targets: all, cli, pi, skills)')
+  .description('Update Takomi CLI, Pi and its extensions, and synced skills (targets: all, cli, pi, skills)')
   .option('--no-cli', 'Skip upgrading the global takomi CLI package')
-  .option('--skip-pi-cli', 'Skip upgrading the global Pi CLI package')
+  .option('--skip-pi-cli', 'Skip installing or self-updating Pi')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
   .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
   .option('--json', 'Output machine-readable JSON')
@@ -250,7 +250,7 @@ program
 
 program
   .command('__refresh-installed [target]', { hidden: true })
-  .option('--skip-pi-cli', 'Skip upgrading the global Pi CLI package')
+  .option('--skip-pi-cli', 'Skip installing or self-updating Pi')
   .option('--skip-packages', 'Skip running `pi update --extensions`')
   .option('-f, --force', 'Replace colliding or locally modified Takomi skills and extensions')
   .option('--json', 'Output machine-readable JSON')

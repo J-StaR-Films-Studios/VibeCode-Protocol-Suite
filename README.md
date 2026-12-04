@@ -54,7 +54,7 @@ takomi setup
 takomi                      # Launch Pi in your current project
 takomi status               # See installed Pi extensions, packs, skills, and IDEs
 takomi skills               # Interactive skill picker (search with /, presets c/a/n)
-takomi pi extensions        # Toggle or uninstall bundled Pi extensions
+takomi pi extensions        # Toggle or uninstall Takomi-selected Pi extensions
 takomi refresh              # Update Takomi CLI, Pi, and synced skills
 takomi doctor --fix         # Diagnose and auto-fix drift or duplicate tools
 ```
@@ -76,14 +76,21 @@ takomi status --json
 
 ```bash
 takomi pi setup             # Install Pi CLI + pick Takomi extensions and feature packs
-takomi pi extensions        # Enable, disable, or uninstall bundled extensions
+takomi pi extensions        # Enable, disable, or uninstall Takomi-selected Pi extensions
 takomi pi features          # Install or remove optional Pi feature packs
 cd my-project
 takomi
 ```
 
-Core bundled extensions (checked by default, individually untickable): `takomi-runtime`, `takomi-subagents`, `takomi-context-manager`, `takomi-vault`.
+The core preset selects `takomi-runtime`, `takomi-subagents`, `takomi-context-manager`, `takomi-vault`, and `pi-codex-image-gen`. Pi installs the image extension with `pi install npm:pi-codex-image-gen`. If you already set up Takomi, run `takomi pi extensions --enable pi-codex-image-gen --yes` to add it without changing your other selections. Use Pi 1.5.2 or newer and sign in with `/login codex-images` when you want to generate images. Set `PI_TELEMETRY=0` to disable the package's install and update telemetry.
+
 Optional bundled extensions (unchecked by default): `oauth-router`, `notify-sound`, `antigravity-provider`, `takomi-computer-use` (Windows).
+
+### Install and update Pi
+
+For pinned dependencies, use the [official Pi installer](https://pi.dev/) on macOS, Linux, or Windows before running `takomi pi setup`. If you already installed Pi globally with npm, the same installer offers to migrate it. Restart your shell after migration and check `pi --version`. Takomi reuses an existing installation. If it can't find Pi, setup installs it with npm for non-interactive use.
+
+`takomi refresh pi` and `takomi pi update` let Pi update itself via `pi update --self`. Takomi uses Pi on `PATH` first and checks the installer's `~/.pi/agent/bin` directory if `PATH` has no Pi. It then updates Pi-managed packages separately via `pi update --extensions`. If Pi tells you to use another manager, such as Nix, update it there and pass `--skip-pi-cli` to `refresh` or `--skip-cli` to `pi update`. Use `--skip-packages` to skip only the package step.
 
 ### Optional Windows desktop control
 
@@ -264,7 +271,7 @@ Install once into `~/.takomi/skills/` and sync to each harness automatically (wi
 | `takomi skills` | Interactive skill picker (or `list`, `add`, `remove`, `preset`, `sync` with `--for <harness>`) |
 | `takomi pi` | Manage Pi (`status`, `setup`, `extensions`, `features`, `update`, `computer-use`) |
 | `takomi project init` | Scaffold project-local `.agents/skills/` and optional `.pi/` |
-| `takomi refresh [all\|cli\|pi\|skills]` | Update Takomi CLI, enabled Pi extensions, and synced skills (`update` alias) |
+| `takomi refresh [all\|cli\|pi\|skills]` | Update Takomi CLI, Pi and its extensions, and synced skills (`update` alias) |
 | `takomi doctor [--fix] [--dev] [--json]` | Run installation diagnostics and auto-fix drift |
 | `takomi computer-use doctor\|config\|disable` | Check, export, or disable Windows desktop MCP integration |
 | `takomi stats` | Inspect token, model, project, tool, and subagent usage stats |
