@@ -1,9 +1,9 @@
 ---
 name: frontend-ui
-description: Use when designing web or mobile UI, creating prototypes, directing or engineering distinctive web experiences, structuring evidence-based web narratives, applying UI/UX guidance, using 21st.dev components, Stitch, or Figma.
+description: Use when designing web or mobile UI, creating prototypes, directing or engineering distinctive web experiences, structuring evidence-based web narratives, applying UI/UX guidance, using 21st.dev components, Stitch, Figma, or Doop MCP canvas design (/doop).
 author: J StaR Films / Matt Pocock
 coauthored: J StaR Films / Takomi
-version: 2.3.0
+version: 2.4.0
 ---
 
 # Frontend UI Suite
@@ -18,6 +18,7 @@ Design systems, interactive component libraries, throwaway prototyping patterns,
 | **`story-engineer`** | Evidence-backed case-study and project-history narratives | [`story-engineer/SKILL.md`](story-engineer/SKILL.md) |
 | **`creative-web-development`** | Concept direction, experience architecture, motion, Canvas, WebGL, Three.js, and GLSL | [`creative-web-development/SKILL.md`](creative-web-development/SKILL.md) |
 | **`frontend-design`** | Foundational frontend design principles and typography | [`frontend-design/SKILL.md`](frontend-design/SKILL.md) |
+| **`doop`** | Doop MCP design with one exemplar, shared tokens and components, and rendered review | [`doop/SKILL.md`](doop/SKILL.md) |
 | **`ui-ux-pro-max`** | High-end visual styling, animations, and micro-interactions | [`ui-ux-pro-max/SKILL.md`](ui-ux-pro-max/SKILL.md) |
 | **`21st-dev-components`** | Modern UI component patterns from 21st.dev | [`21st-dev-components/SKILL.md`](21st-dev-components/SKILL.md) |
 | **`web-design-guidelines`** | Usability, UX consistency, and accessibility standards | [`web-design-guidelines/SKILL.md`](web-design-guidelines/SKILL.md) |

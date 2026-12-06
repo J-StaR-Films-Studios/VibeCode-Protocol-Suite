@@ -125,12 +125,13 @@ Each suite is installed as a complete atomic directory. Standard harnesses disco
 │   ├── git-worktree/SKILL.md
 │   └── git-environments/SKILL.md
 │
-├── 🔷 frontend-ui/                    (12 sub-skills)
+├── 🔷 frontend-ui/                    (13 sub-skills)
 │   ├── SKILL.md                       (Router + Directory)
 │   ├── prototyping-variants/SKILL.md  (Logic simulator demo & UI switch bar)
 │   ├── story-engineer/SKILL.md
 │   ├── creative-web-development/SKILL.md
 │   ├── frontend-design/SKILL.md
+│   ├── doop/SKILL.md                  (Doop MCP design workflow)
 │   ├── web-design-guidelines/SKILL.md
 │   ├── ui-ux-pro-max/SKILL.md
 │   ├── building-native-ui/SKILL.md

@@ -2,6 +2,11 @@
 
 This skill package incorporates or adapts material from the following upstream open-source projects:
 
+## doop-design/doop (AGPL-3.0-only)
+
+- Scope: `doop` sub-skill and bundled Doop prompt excerpts
+- [Source notes](doop/references/SOURCES.md) and [full license](doop/references/LICENSE)
+
 ## expo/skills (MIT)
 
 - Upstream: https://github.com/expo/skills

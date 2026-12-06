@@ -52,6 +52,7 @@ Inside Pi, use:
   - `/vibe-primeAgent`
   - `/vibe-spawnTask`
   - `/vibe-syncDocs`
+  - `/doop [canvas URL and design request]` loads the Doop design skill. Connect Doop MCP first and install the suite with `takomi skills add frontend-ui --for pi` if you are outside this source checkout. In clients without this prompt shortcut, ask to use Doop Design from `frontend-ui`.
 
 ## Optional desktop MCP
 

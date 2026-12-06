@@ -1,0 +1,12 @@
+# Doop source notes
+
+This sub-skill adapts [Doop](https://github.com/doop-design/doop) at commit [`ad8bde0`](https://github.com/doop-design/doop/tree/ad8bde03065d423ef29362469a7d09f12762cd72). Doop contributors wrote the upstream material. J StaR Films / Takomi adapted it for external MCP agents on 2026-12-05. The sub-skill and bundled Doop excerpts are distributed under the [GNU Affero General Public License, version 3](LICENSE).
+
+- [MCP guide snapshot](mcp-guide.md): the handshake instructions from [`server/mcp.ts`](https://github.com/doop-design/doop/blob/ad8bde03065d423ef29362469a7d09f12762cd72/server/mcp.ts#L109), all eight topics rendered from [`server/guide.ts`](https://github.com/doop-design/doop/blob/ad8bde03065d423ef29362469a7d09f12762cd72/server/guide.ts), and the upstream [Cursor skill](https://github.com/doop-design/doop/blob/ad8bde03065d423ef29362469a7d09f12762cd72/cursor-plugin/skills/doop-design/SKILL.md). The snapshot omits integration text that each MCP server adds at runtime.
+- [Resident prompt snapshot](resident.md): the expanded base system prompt, the six briefs from [`shared/agents.ts`](https://github.com/doop-design/doop/blob/ad8bde03065d423ef29362469a7d09f12762cd72/shared/agents.ts#L30), and the role and execution-strategy prompt assembly from [`server/resident.ts`](https://github.com/doop-design/doop/blob/ad8bde03065d423ef29362469a7d09f12762cd72/server/resident.ts). Runtime values such as the active canvas, its guidelines, and actual requests depend on the session and are not in the snapshot.
+
+## Why the two agents behave differently
+
+Doop shares its brief, visual quality rules, and system-first instructions between the resident prompt and the external MCP guide. The approach is specific: choose a single reference, turn a physical mood into a palette with roles, define reusable tokens and components before drawing, then judge the screenshot.
+
+The built-in agent gets those rules in its system prompt alongside its specialist role. Doop also injects the canvas's guidelines, fonts, tokens, established style, and component libraries. The resident run tracks which writes have been visually checked and can fail a run that leaves them unchecked. An external agent gets the short handshake and has to fetch the guide and canvas context itself. The skill makes those steps explicit, but the external client still supplies the model, tool access, and run loop.
