@@ -1,9 +1,9 @@
 ---
 name: video-editor
-description: Use when editing videos, choosing clips or B-roll, sourcing footage, directing motion graphics, creating standalone story-driven films, or learning editing preferences from a finished cut. Covers client ads, talking-head videos, YouTube and sermons with editorial judgment, authored choreography, implementation briefs and Groq transcription in the existing editor, including DaVinci Resolve.
+description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or choosing clips, sourcing B-roll and learning from a finished cut. Covers standalone motion films, authored choreography and Groq transcription in the existing editor, including DaVinci Resolve.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: "2.4.0"
+version: "2.5.0"
 ---
 
 # Video editor
@@ -14,9 +14,9 @@ Choose what viewers need to understand or feel at each moment. Use the speaker, 
 
 ## Scope and companion skills
 
-The user's latest brief, corrections and approved direction govern the edit. Apply editorial judgment within those constraints. Platform guidance informs that judgment; it does not override the brief. Technical tools execute the resulting decisions.
+The user's latest brief, corrections and approved direction govern the edit. Develop the idea before choosing tools. Previous cuts and examples show what can work, not what the next cut should look like. Use platform guidance where it serves the brief.
 
-- Use the existing editor and project. This skill does not teach Resolve operation or require a new editing framework. Inspect available tools and relevant tool documentation instead of inventing API calls. If execution is unavailable, explain the limit and deliver the useful editorial work that remains possible.
+- Use the existing editor and project. Check live tool capabilities and help before making calls. With Resolve MCP, use its help for timeline, Fusion graph, render and `.comp` export operations. Read [Resolve Fusion checks](references/resolve-fusion.md) only when building or diagnosing a native Fusion 3D shot. If execution is unavailable, explain the limit and deliver the useful editorial work that remains possible.
 - Load the available YouTube pipeline only for relevant storytelling, scripting, packaging or platform work. An existing client ad does not require topic research, thumbnails or script rewriting. Leave that skill's rules intact; apply them in the scope of the current brief.
 - Load Remotion, HyperFrames or another implementation skill only after choosing a visual treatment that needs it. Reuse suitable components and assets. Prefer pnpm for JavaScript dependencies.
 - Sound design, music selection, speech processing and stylistic grading are not automatic additions. Preserve existing audio and processing. Checking cut continuity and picture/speech sync remains part of a video edit. Load [optional finishing](references/optional-finishing.md) only when that work is requested.
@@ -30,11 +30,21 @@ A motion film can start with a story, product or idea rather than footage. Read 
 
 Apply the inspection, transcription and source-timing steps below only when corresponding media exists. Preserve supplied copy and claims, but do not force a fictional visual story into a talking-head layout or invent a voiceover to fill it. The user's requested format and audio scope still govern. A concept-only request stops at direction; a build request proceeds to a rendered film and editable source.
 
+## Music-led and speech-free route
+
+Use this route for product ads, launches, fashion films, weddings, birthdays, event recaps, music videos and cinematic montages when images and rhythm carry the story. Apply the inspection, timing and review steps below to the material actually present. Use speech steps only where speech matters.
+
+Start with what the viewer should notice, feel or understand by the end. A product ad might show a recognizable problem, demonstrate the actual benefit and hold a legible brand or CTA when the brief calls for it. A portrait film might let expression, visual contrast and relationships carry the change. These are starting points, not required structures.
+
+- When music is in scope, audition the available tracks. Choose an excerpt for its phrases, changes in energy and what the lyrics imply against the images. One strong continuous excerpt may work better than using every supplied song. If you need to shorten or repeat a passage, try editing at phrase boundaries and give the ending room to resolve. Switch tracks when the story needs the change. Listen across each join for phrasing, level and tails. Check rights for the intended destination and use.
+- Build anticipation before a reveal, hold long enough for it to register and carry attention across cuts with action, framing, color or a recurring subject. Let useful moments breathe between accents. Use a cutout when its isolation or layering does a job. If motion mainly repeats the last reveal or stacks effects, see whether a direct cut or a more surprising visual idea serves the beat better.
+- Use beat grids and loudness readings to locate cues and diagnose levels. Use decoded frames to inspect visible details. Report separately whether you actually listened, watched the cut in motion, or only inspected those measurements and frames.
+
 ## 1. Inspect the actual material
 
 Establish the objective, audience, destination, format, required claims and CTA from the brief and project. Confirm a missing platform or aspect ratio if it would change the edit. Do not silently turn unspecified work into landscape YouTube or vertical ads.
 
-For an ad, derive a compact commercial brief from the actual speech and supplied facts: what is offered, who it helps, the problem or desire, the supported benefit and the next action. Use that brief to originate the treatment. Do not replace a real offer with an unrelated abstract story or ask the user to invent a storyboard. Mark genuine factual gaps; creative freedom does not authorize new claims.
+For an ad, derive a compact commercial brief from supplied facts and any source speech: what is offered, who it helps, the problem or desire, the supported benefit and the next action. Use that brief to originate the treatment. Do not replace a real offer with an unrelated abstract story or ask the user to invent a storyboard. Mark genuine factual gaps; creative freedom does not authorize new claims.
 
 For commercial talking-head edits, read [the tested commercial brief](references/tested-commercial-brief.md). Use its structure to turn a short user request into an execution-ready assignment: a clear commercial job, protected meaning, actual permissions and deliverables, with room to originate the visual treatment. Adapt it to the current material; its format, music authorization, client-specific claims and fresh-edit instruction are not universal defaults.
 
@@ -82,7 +92,7 @@ When motion design is the selected treatment, read [motion direction and impleme
 
 ## 5. Build a rough visual pass
 
-Assemble the speech-led cut with selected footage and rough treatments first. Review sequence, readability and shot relationships before polishing typography, effects or exports. If the visual direction is uncertain, prototype one consequential passage with actual footage and speech. If the user explicitly requests options, make a few genuinely different treatments and wait for their selection. Approval of one treatment does not authorize using it everywhere.
+Build a rough cut around the speech, music or visual action that carries the piece. Review sequence, readability and shot relationships before polishing. If a moving moment could make or break the treatment, test that passage first with representative material and any audio that drives it. If the user explicitly requests options, make a few genuinely different treatments and wait for their selection. Approval of one treatment does not authorize using it everywhere.
 
 For motion graphics, specify how the scene develops, where attention travels and what carries into the next beat. Entrances, readable holds and exits support that choreography. Time meaningful changes to the phrase rather than assigning the whole sentence one entrance. Avoid a large empty panel, tiny drawings or generic presentation slides. Choose composition for the content, not for a convenient template. Review a moving prototype of the most consequential handoff; stills establish composition, not timing or continuity.
 
@@ -96,7 +106,7 @@ Recheck synchronization after trims, ripple edits, speed changes and later user 
 
 Review the moving cut for whether each visual earns its place, whether the intended action actually occurs, and whether shots flow into one another. Check the entrance, full reveal and exit of graphics, as well as the final held frame. Technical success is not creative approval.
 
-Check natural speech joins and picture/speech sync to the extent tools permit. Inspect requested captions, legibility, skin tones and any authorized finishing. Verify the actual export's dimensions, frame rate, duration, alpha when required and expected audio streams. Meters, contact sheets and browser playback counters cannot establish a full listening or real-time visual review. State exactly what remains unverified.
+Check natural speech joins and picture/speech sync where present. When possible, review picture and sound separately, then together for timing and continuity. Inspect requested captions, legibility, skin tones and any authorized finishing. Verify the actual export's dimensions, frame rate, duration, alpha when required and expected audio streams. Meters, contact sheets and browser playback counters cannot establish a full listening or real-time visual review. State exactly what remains unverified.
 
 Deliver the requested edit or assets, editable sources where applicable, and concise import/alignment notes. Do not add unused render variants, sound stems or elaborate preview infrastructure by default. If the user will export, hand off the verified timeline without claiming a master file exists.
 
