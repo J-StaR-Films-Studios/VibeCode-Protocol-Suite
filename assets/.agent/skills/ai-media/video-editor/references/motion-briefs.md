@@ -4,6 +4,8 @@ Use this reference when motion design is the chosen treatment or when the user r
 
 Do not use motion design to avoid inspecting or sourcing footage. Do not turn every editorial beat into animation. Within a standalone film, let the story determine the visual world instead of carrying over a client's palette, captions or talking-head layout.
 
+For a locked style or requested reference match, use that direction directly. Skip original premise exploration, bundled examples and the exercise. Start at [choreography](#write-choreography-not-adjectives) and specify how the selected behavior fits this cut.
+
 ## Find an idea worth animating
 
 Establish what changes in the story and what the viewer should understand or feel by the ending. Separate supplied facts from fictional invention. Invent events and worlds when the user has authorized fiction; never invent product capabilities, portfolio evidence or measured outcomes.
@@ -69,9 +71,7 @@ Do not ask the user for every missing creative input. Originate the staging, end
 
 ## Delegate without surrendering direction
 
-Use the host's available delegation tools and provider/model policy. Do not launch a separate top-level conversation unless the user requests one. Prefer one implementation agent for a coherent film; parallelize only independent assets with clear contracts and safe workspace ownership. A small passage can be built directly from the same brief without forced delegation.
-
-Give the implementation agent the complete brief, exact project location, required references to read, available assets and write scope. It must not depend on parent conversation history or another agent's memory. Keep review authority with the main agent. Apply the host's lifecycle and task-tracking requirements without creating an additional orchestration framework here.
+Use [specialist delegation](delegation.md) when handing off a motion brief.
 
 Use these stages for a build request:
 
@@ -79,8 +79,6 @@ Use these stages for a build request:
 - Review the prototype against both narrative intent and art direction. Accurate pivots, containment and smooth seeking do not establish compelling staging. Check the silhouette, attention, composition changes and visual payoff at delivery size. Give concrete corrections such as "the departing shape loses its identity before the next object forms" or "the destination headline competes with the moving foreground." Do not send back only "make it more polished."
 - Continue to the full render when the central mechanism reads and the prototype supports the brief's visual ambition. If either fails, make one focused creative correction to the prototype before completion, not an endless taste loop. If the user has delegated creative decisions, proceed without unnecessary approval stops. Keep purchases, uploads and material changes to the brief gated.
 - Run one focused final review and fix confirmed requirement failures. Follow the host's review-round rules and include the original brief, prior findings and unresolved corrections in any new delegated review. Do not turn an open-ended taste comparison into recursive rebuilds.
-
-If delegation is unavailable, report it and retain the brief. Build directly only when that fits the user's request and the host's permissions. Do not claim a child ran or silently switch provider/harness.
 
 ## Match engineering to the movement
 

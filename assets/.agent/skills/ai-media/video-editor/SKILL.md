@@ -1,9 +1,9 @@
 ---
 name: video-editor
-description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or inspecting footage, choosing clips, sourcing B-roll, revising a cut and learning from a reference edit. Covers standalone motion films, authored choreography and Groq transcription in the existing editor, including DaVinci Resolve.
+description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or inspecting footage, choosing clips, sourcing B-roll, revising a cut and learning from a reference edit. Covers channel setup, style matching, reusable motion graphics libraries, standalone motion films, choreography, Groq transcription and DaVinci Resolve.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: "2.6.0"
+version: "3.0.0"
 ---
 
 # Video editor
@@ -12,14 +12,27 @@ Take responsibility for the visual edit. When the user says "here is the video, 
 
 Choose what viewers need to understand or feel at each moment. Use the speaker, footage, artwork, graphics or a combination to communicate it. A good render is not evidence of a good editorial decision.
 
+## Start with the request
+
+Before treating an edit as a one-off, look for a local editor skill, `editing/profile.md` and `editing/styles.md` in the episode folder and authorized ancestors up to the channel root. Stop before a shared client parent. Read the applicable profile and catalog even for "edit this".
+
+Respect usage limits and protected content. Within those boundaries apply the current request, binding channel rules, decisions for this video, the selected style, general preferences, reference evidence and editorial judgment in order. Use approved or delegated defaults only in their recorded scope.
+
+- For beginner guidance, setup, recurring edits, style selection or lasting feedback, use [the channel workspace](references/channel-workspace.md). A one-off edit can start directly with the material.
+- For "study this", "make mine look like this", style comparisons or locking a look, use [the style lab](references/style-lab.md). Stop at analysis when that's all the user asked for.
+- For a library build, matching a beat to saved graphics or saving a new treatment, use [the motion library](references/motion-library.md).
+- For production or revisions, carry the selected direction through the relevant steps below. Keep the master timeline and final decisions with one director. Favor specialists for substantial independent work under [the delegation rules](references/delegation.md). Handle small jobs directly.
+
+Honor "you decide" even on the first run. Test alternatives yourself and continue within scope. Ask only for consequential missing facts or permissions, or a choice the user reserved. Creative freedom does not grant paid generation, private uploads, publication or lasting changes outside the assignment.
+
 ## Scope and companion skills
 
-The user's latest brief, corrections and approved direction govern the edit. Develop the idea before choosing tools. Previous cuts and examples show what can work, not what the next cut should look like. Use platform guidance where it serves the brief.
+Develop the idea before choosing tools. Use platform guidance where it serves the brief.
 
 - Use the existing editor and project. Check live tool capabilities and help before making calls. With Resolve MCP, use its help for timeline, Fusion graph, render and `.comp` export operations. Read [Resolve Fusion checks](references/resolve-fusion.md) only when building or diagnosing a native Fusion 3D shot. If execution is unavailable, explain the limit and deliver the useful editorial work that remains possible.
 - Load the available YouTube pipeline only for relevant storytelling, scripting, packaging or platform work. An existing client ad does not require topic research, thumbnails or script rewriting. Leave that skill's rules intact; apply them in the scope of the current brief.
-- Load Remotion, HyperFrames or another implementation skill only after choosing a visual treatment that needs it. Reuse suitable components and assets. Prefer pnpm for JavaScript dependencies.
-- Sound design, music selection, speech processing and stylistic grading are not automatic additions. Preserve existing audio and processing. Checking cut continuity and picture/speech sync remains part of a video edit. Load [optional finishing](references/optional-finishing.md) only when that work is requested.
+- Choose a custom build, an implementation skill or a mix based on the brief, originality, editability and available tools such as FFmpeg, Remotion or HyperFrames. Respect a request to build from scratch. Let the direction determine the tools. Prefer pnpm for JavaScript dependencies.
+- Sound design, music selection, speech processing and stylistic grading are not automatic additions. Preserve existing audio and processing. Checking cut continuity and picture/speech sync remains part of a video edit. Load [optional finishing](references/optional-finishing.md) when requested directly or by an applicable channel finishing default.
 - Read [sermons and captions](references/sermons-and-captions.md) for church content or requested captions. Do not impose sermon-specific visual restraint, a previous palette or landscape framing on every project.
 
 Do not force an orchestration system, lengthy paperwork or multiple approval rounds onto a small edit. Ask only when missing information materially changes the message, creative direction, permissions, cost or delivery. Do not ask the user to make routine shot-selection decisions they have delegated to you.
@@ -86,15 +99,15 @@ Read [visual selection](references/visual-selection.md). Assign each meaningful 
 
 Write a compact beat plan. For multi-shot builds and revisions, keep it in the project's editable source or use [a project-local edit plan](references/edit-plan.md) so the next pass can change individual decisions. For each meaningful change include the speech cue or time range, viewer need, selected visual and reason, asset/reference, action or readable hold, and transition back to the next beat. Use one recommended treatment and only add an alternative when it resolves real uncertainty. Read [asset sourcing](references/asset-sourcing.md) when assets are missing.
 
-Inventory and select usable assets before making elaborate graphics. Do not source more stock when an existing asset already serves the idea. Never substitute a generic icon because sourcing a better visual requires effort. When the user authorizes online asset acquisition for a build, research, inspect, license-check, download and integrate suitable B-roll or images within that permission. A search list or asset plan is not the completed edit. Report an actual access or licence blocker rather than silently replacing the shot with text.
+Inventory and select usable assets before making elaborate graphics. Do not source more stock when an existing asset already serves the idea. Never substitute a generic icon because sourcing a better visual requires effort. When explicit user permission for this build or a documented standing grant covers the source and use, research, inspect, license-check, download and integrate suitable B-roll or images within that permission. A search list or asset plan is not the completed edit. Report an actual access or licence blocker rather than silently replacing the shot with text.
 
 Translate requests for a hyper-edited or high-energy ad into deliberate pacing, composition changes and visual emphasis. Choose where footage, finished artwork, typography, motion diagrams and A-roll do useful work. Combine them when they communicate different information. Do not impose one repeated split-screen, card layout or animation grammar on the entire ad, or confuse constant movement with energy. Keep speech understandable and give consequential ideas time to land.
 
-When motion design is the selected treatment, read [motion direction and implementation briefs](references/motion-briefs.md). Invent the scene's behavior and handoffs before choosing the renderer. A list of labels and entrance effects is not a motion brief. Delegate a self-contained brief when a subagent is appropriate; keep responsibility for the visual decisions and the resulting sequence.
+When motion design is the selected treatment, read [motion direction and implementation briefs](references/motion-briefs.md). Check the selected style's library for a fit. Adapt a suitable treatment or invent the scene's behavior and handoffs before choosing the renderer. A list of labels and entrance effects is not a motion brief. Delegate a self-contained brief when a subagent is appropriate; keep responsibility for the visual decisions and the resulting sequence.
 
 ## 5. Build a rough visual pass
 
-Build the rough cut from the plan around the speech, music or visual action that carries the piece. On revisions, reconcile the plan with the current cut first, then apply the requested changes and check affected joins. Review sequence, readability and shot relationships before polishing. If a moving moment could make or break the treatment, test that passage first with representative material and any audio that drives it. If the user explicitly requests options, make a few genuinely different treatments and wait for their selection. Approval of one treatment does not authorize using it everywhere.
+Build the rough cut from the plan around the speech, music or visual action that carries the piece. On revisions, reconcile the plan with the current cut first, then apply the requested changes and check affected joins. Review sequence, readability and shot relationships before polishing. If a moving moment could make or break the treatment, test that passage first with representative material and any audio that drives it. Compare treatments when requested or when a consequential choice remains unresolved. Wait for selection only when the user wants to choose.
 
 For motion graphics, specify how the scene develops, where attention travels and what carries into the next beat. Entrances, readable holds and exits support that choreography. Time meaningful changes to the phrase rather than assigning the whole sentence one entrance. Avoid a large empty panel, tiny drawings or generic presentation slides. Choose composition for the content, not for a convenient template. Review a moving prototype of the most consequential handoff; stills establish composition, not timing or continuity.
 
@@ -106,10 +119,10 @@ Recheck synchronization after trims, ripple edits, speed changes and later user 
 
 ## 6. Review and hand off
 
-Review the moving cut for whether each visual earns its place, whether the intended action actually occurs, and whether shots flow into one another. Check the entrance, full reveal and exit of graphics, as well as the final held frame. Technical success is not creative approval.
+Compare the opening, a typical passage and transitions against the selected style and any exceptions for this video. Check for repeated layouts or motion that make different ideas look identical. Review the moving cut for whether each visual earns its place, whether the intended action actually occurs, and whether shots flow into one another. Check the entrance, full reveal and exit of graphics, as well as the final held frame. Technical success is not creative approval.
 
 Check natural speech joins and picture/speech sync where present. When possible, review picture and sound separately, then together for timing and continuity. Inspect requested captions, legibility, skin tones and any authorized finishing. Verify the actual export's dimensions, frame rate, duration, alpha when required and expected audio streams. Meters, contact sheets and browser playback counters cannot establish a full listening or real-time visual review. State exactly what remains unverified.
 
-Deliver the requested edit or assets, editable sources where applicable, and concise import/alignment notes. Do not add unused render variants, sound stems or elaborate preview infrastructure by default. If the user will export, hand off the verified timeline without claiming a master file exists.
+Deliver the requested edit or assets, editable sources where applicable, and concise import/alignment notes. Keep library previews separate from video deliverables. Include extra renders or stems only when requested. If the user will export, hand off the verified timeline without claiming a master file exists.
 
 When learning from a user's finished edit, separate observed choices from inferred intent. Record the useful decision and its evidence locally. Do not change global preferences or the skill without permission. Read [the submitted ad example](references/submitted-ad-example.md) when a concrete illustration would help; its palette, layout and assets are not defaults for future work.
