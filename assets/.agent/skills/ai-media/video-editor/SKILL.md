@@ -1,9 +1,9 @@
 ---
 name: video-editor
-description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or choosing clips, sourcing B-roll and learning from a finished cut. Covers standalone motion films, authored choreography and Groq transcription in the existing editor, including DaVinci Resolve.
+description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or inspecting footage, choosing clips, sourcing B-roll, revising a cut and learning from a reference edit. Covers standalone motion films, authored choreography and Groq transcription in the existing editor, including DaVinci Resolve.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: "2.5.0"
+version: "2.6.0"
 ---
 
 # Video editor
@@ -50,7 +50,9 @@ For commercial talking-head edits, read [the tested commercial brief](references
 
 Inspect the current project and timeline, existing cut, source paths, source and timeline frame rates, audio linkage, graphics and available footage. Check both track-enabled and clip-enabled states. A clip listed in a timeline may not appear in the output. When studying a submitted edit, treat the submitted export as the visual reference and identify differences from the live timeline.
 
-Read the complete message and inspect representative footage before selecting a hook or B-roll. A transcript describes speech, not gestures, usable camera movement or shot quality. Where supported, watch moving references and footage, then use timed frames to inspect details. Distinguish timeline readback, still inspection, temporal frame sampling, full playback and actual listening. Never claim to have watched or heard something merely because a player ran or a file opened.
+Read the complete message and look at representative footage before selecting a hook or B-roll. A transcript cannot show a gesture or a camera move. At any point, choose the view that best answers the current question. You can watch video directly, inspect the editor output, sample frames or combine methods. Full video ingestion is optional. Revisit the pictures when a choice is uncertain or the edit changes. If you cannot see them, identify which decisions remain provisional.
+
+For long sources, frame inspection, uncertain cuts or learning a style, use [footage and reference inspection](references/footage-inspection.md).
 
 For an authorized timeline edit, make a recoverable project backup and a separate working timeline before changing it. Preserve the original, linked audio, existing user work and stable media paths. Follow the workspace's existing folders, with local intermediates under `work` when appropriate. A review request is read-only unless the user separately authorizes edits. Publication is always separate unless requested.
 
@@ -82,7 +84,7 @@ Read [visual selection](references/visual-selection.md). Assign each meaningful 
 - Keep the speaker for expression, trust, nuance and personal invitations.
 - Use diagrams to clarify relationships or change. Do not reuse an approved staircase or card layout for unrelated passages.
 
-Write a compact beat plan, not a second script. For each meaningful change include the speech cue or time range, viewer need, selected visual and reason, asset/reference, action or readable hold, and transition back to the next beat. Use one recommended treatment and only add an alternative when it resolves real uncertainty. Read [asset sourcing](references/asset-sourcing.md) when assets are missing.
+Write a compact beat plan. For multi-shot builds and revisions, keep it in the project's editable source or use [a project-local edit plan](references/edit-plan.md) so the next pass can change individual decisions. For each meaningful change include the speech cue or time range, viewer need, selected visual and reason, asset/reference, action or readable hold, and transition back to the next beat. Use one recommended treatment and only add an alternative when it resolves real uncertainty. Read [asset sourcing](references/asset-sourcing.md) when assets are missing.
 
 Inventory and select usable assets before making elaborate graphics. Do not source more stock when an existing asset already serves the idea. Never substitute a generic icon because sourcing a better visual requires effort. When the user authorizes online asset acquisition for a build, research, inspect, license-check, download and integrate suitable B-roll or images within that permission. A search list or asset plan is not the completed edit. Report an actual access or licence blocker rather than silently replacing the shot with text.
 
@@ -92,7 +94,7 @@ When motion design is the selected treatment, read [motion direction and impleme
 
 ## 5. Build a rough visual pass
 
-Build a rough cut around the speech, music or visual action that carries the piece. Review sequence, readability and shot relationships before polishing. If a moving moment could make or break the treatment, test that passage first with representative material and any audio that drives it. If the user explicitly requests options, make a few genuinely different treatments and wait for their selection. Approval of one treatment does not authorize using it everywhere.
+Build the rough cut from the plan around the speech, music or visual action that carries the piece. On revisions, reconcile the plan with the current cut first, then apply the requested changes and check affected joins. Review sequence, readability and shot relationships before polishing. If a moving moment could make or break the treatment, test that passage first with representative material and any audio that drives it. If the user explicitly requests options, make a few genuinely different treatments and wait for their selection. Approval of one treatment does not authorize using it everywhere.
 
 For motion graphics, specify how the scene develops, where attention travels and what carries into the next beat. Entrances, readable holds and exits support that choreography. Time meaningful changes to the phrase rather than assigning the whole sentence one entrance. Avoid a large empty panel, tiny drawings or generic presentation slides. Choose composition for the content, not for a convenient template. Review a moving prototype of the most consequential handoff; stills establish composition, not timing or continuity.
 
