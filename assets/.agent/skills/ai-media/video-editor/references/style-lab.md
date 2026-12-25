@@ -4,6 +4,8 @@
 
 Establish what the user likes. They may want the diagrams from one video and the pacing from another. Inspect accessible, authorized media with [footage and reference inspection](footage-inspection.md). If a link yields only a transcript, request a playable excerpt for motion analysis. State what you could actually inspect.
 
+For a deep breakdown, style match or multiple references, [extract a whiteboard](whiteboard.md) before proposing treatments. Reuse an existing board when the sources and question match. A quick inspection can stay lightweight.
+
 For substantial references, consider [delegating](delegation.md) a focused analysis. For example, give a motion specialist the file and time range and ask them to return a timestamped graphic inventory with representative frames, repeated families, exceptions and reconstruction notes. Another specialist can map cut rhythm, B-roll triggers or audible cues independently. The director checks disagreements against the footage.
 
 For a complete inventory, cover the whole requested range, including overlays that change inside a continuous shot. Log each occurrence and group related treatments. For a sample, state the ranges and gaps. Capture:
@@ -23,7 +25,7 @@ Choose a representative passage with a difficult handoff. Use the same words, fo
 
 Render short playable tests before scaling up. Compare readability at delivery size, timing against speech or action, continuity back to footage and fidelity to the intended reference traits. Try a second example with different content to expose layouts that only work once.
 
-When the user wants a choice, show named clips, explain the visible difference and recommend one. Apply comments like "the movement from B with A's lettering" and retest the changed passage. When they delegate the decision, compare internally, select the strongest test and proceed. Report any missing playback or rendering checks.
+For a reconstruction, compare the prototype with the corresponding reference beat using [the design review](whiteboard.md#review-the-reconstruction). When the user wants a choice, show named clips, explain the visible difference and recommend one. Apply comments like "the movement from B with A's lettering" and retest the changed passage. When they delegate the decision, compare internally, select the strongest test and proceed. Report any missing playback or rendering checks.
 
 ## Lock the scope
 

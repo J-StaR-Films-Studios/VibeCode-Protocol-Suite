@@ -1,9 +1,9 @@
 ---
 name: video-editor
-description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or inspecting footage, choosing clips, sourcing B-roll, revising a cut and learning from a reference edit. Covers channel setup, style matching, reusable motion graphics libraries, standalone motion films, choreography, Groq transcription and DaVinci Resolve.
+description: Use when editing speech-led, music-led or speech-free video, including product ads, talking heads, YouTube and sermons, or inspecting footage, choosing clips, sourcing B-roll, revising a cut and learning from a reference edit. Covers channel setup, reference whiteboards, video style cloning, reusable motion graphics libraries, standalone motion films, choreography, Groq transcription and DaVinci Resolve.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: "3.0.0"
+version: "3.1.0"
 ---
 
 # Video editor
@@ -19,6 +19,7 @@ Before treating an edit as a one-off, look for a local editor skill, `editing/pr
 Respect usage limits and protected content. Within those boundaries apply the current request, binding channel rules, decisions for this video, the selected style, general preferences, reference evidence and editorial judgment in order. Use approved or delegated defaults only in their recorded scope.
 
 - For beginner guidance, setup, recurring edits, style selection or lasting feedback, use [the channel workspace](references/channel-workspace.md). A one-off edit can start directly with the material.
+- For "clone this style", a reference whiteboard, the design loop or extracting patterns across videos, use [reference reconstruction](references/whiteboard.md). Follow only the requested stages.
 - For "study this", "make mine look like this", style comparisons or locking a look, use [the style lab](references/style-lab.md). Stop at analysis when that's all the user asked for.
 - For a library build, matching a beat to saved graphics or saving a new treatment, use [the motion library](references/motion-library.md).
 - For production or revisions, carry the selected direction through the relevant steps below. Keep the master timeline and final decisions with one director. Favor specialists for substantial independent work under [the delegation rules](references/delegation.md). Handle small jobs directly.

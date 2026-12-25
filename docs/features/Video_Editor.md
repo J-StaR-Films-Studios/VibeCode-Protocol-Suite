@@ -8,6 +8,12 @@ The host agent reads project instructions and authorized media. During setup it 
 
 The [style lab](../../assets/.agent/skills/ai-media/video-editor/references/style-lab.md) turns observed cues into tested examples. The director records approved or delegated defaults by series or format. [Library builds](../../assets/.agent/skills/ai-media/video-editor/references/motion-library.md) produce editable sources, playback examples and an index. Independent specialists can prepare assets while the director owns the shared records and timeline.
 
+## Reference reconstruction in v3.1
+
+The [whiteboard workflow](../../assets/.agent/skills/ai-media/video-editor/references/whiteboard.md) adapts the supplied Clone Design Loop. A local Python helper uses FFmpeg, FFprobe, NumPy and Pillow to sample authorized references. It saves frames, palettes, motion strips and measurements alongside editable annotations in `board.json`. The agent groups samples and writes testable rules. `board.html` displays the evidence and optional draft comparisons. Keep the board folder together and private. No critic CLI or external upload is required.
+
+A board check validates records, not visual fidelity. The director compares matched beats, corrects the largest confirmed gap and promotes reusable rules only within approved or delegated scope.
+
 ## Acceptance scenarios
 
 - "Study this edit" returns timestamped evidence without changing the channel.
