@@ -62,7 +62,7 @@ Then verify:
 
 ## Publish Notes
 
-Recommended publish sequence:
+For current Takomi releases, use the [manual GitHub Actions workflow](../takomi-release.md) and approve the staged package in your browser. The commands below are the older manual sequence.
 
 ```bash
 npm pack --dry-run
