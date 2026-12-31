@@ -45,7 +45,18 @@ try {
   const unpriced = run([child], 1, 'unpriced');
   assert.equal(unpriced.status, 0, unpriced.stderr);
   assert.equal(JSON.parse(fs.readFileSync(path.join(unpriced.out, 'usage.json'))).scope.completeRecordedUsage, false);
-  console.log('task-debrief collector: 7 scenarios passed');
+  writeJournal(parentFile, [header('audit-only', 9), record('later', 10, usage(5, 0.1))]);
+  const auditOnly = run([], 0, 'audit-only');
+  assert.notEqual(auditOnly.status, 0, 'default start must not follow cutoff');
+  writeJournal(parentFile, [header('empty-parent', 0), record('later', 10, usage(5, 0.1))]);
+  const empty = run([], 0, 'empty-parent');
+  assert.equal(empty.status, 0, empty.stderr);
+  const emptyReport = JSON.parse(fs.readFileSync(path.join(empty.out, 'usage.json')));
+  assert.equal(emptyReport.scope.completeRecordedUsage, false);
+  assert.equal(emptyReport.parent.usage, null);
+  assert.equal(emptyReport.knownLoggedEstimateUsd, null);
+  assert.match(fs.readFileSync(path.join(empty.out, 'usage.md'), 'utf8'), /Known logged total \| unknown/);
+  console.log('task-debrief collector: 8 scenarios passed');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

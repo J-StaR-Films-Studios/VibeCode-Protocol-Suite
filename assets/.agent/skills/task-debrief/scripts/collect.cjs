@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Sum only explicitly owned Pi journals. This script never discovers children by directory glob.
+// Account for explicitly owned runs or, in legacy mode, explicitly matched Pi journals.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -24,9 +24,9 @@ function journal(file) {
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i]) continue;
     try { entries.push(JSON.parse(lines[i])); }
-    catch (error) {
+    catch {
       if (i === lines.length - 1) { incomplete = true; break; }
-      fail(`Invalid JSONL at ${file}:${i + 1}: ${error.message}`);
+      fail(`Invalid Pi JSONL at line ${i + 1}`);
     }
   }
   const session = entries.find(row => row.type === 'session');
@@ -36,9 +36,9 @@ function journal(file) {
 function empty() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0,
     cost: 0, assistantResponses: 0, compactions: 0, toolCalls: 0, userMessages: 0,
-    usageWithoutCost: 0, models: {}, first: null, last: null };
+    usageWithoutCost: 0, missingUsageRecords: 0, models: Object.create(null), first: null, last: null };
 }
-const keys = ['input','output','cacheRead','cacheWrite','reasoning','totalTokens','cost','assistantResponses','compactions','toolCalls','userMessages','usageWithoutCost'];
+const keys = ['input','output','cacheRead','cacheWrite','reasoning','totalTokens','cost','assistantResponses','compactions','toolCalls','userMessages','usageWithoutCost','missingUsageRecords'];
 function sumInto(target, source) {
   for (const key of keys) target[key] += source[key];
   for (const [name, value] of Object.entries(source.models)) {
@@ -56,21 +56,23 @@ function collect(entries, start, cutoff) {
     const compact = row.type === 'compaction';
     if (!compact && (row.type !== 'message' || row.message?.role !== 'assistant')) continue;
     const usage = compact ? row.usage : row.message.usage;
-    if (!usage) continue;
     const id = `${row.id}:${row.timestamp}`;
     if (seen.has(id)) continue;
     seen.add(id);
+    if (!usage) { out.missingUsageRecords++; continue; }
     for (const key of ['input','output','cacheRead','cacheWrite','reasoning']) out[key] += usage[key] ?? 0;
     out.totalTokens += usage.totalTokens ?? 0;
-    if (typeof usage.cost?.total === 'number') out.cost += usage.cost.total;
+    const cost = Number.isFinite(usage.cost?.total) && usage.cost.total >= 0 ? usage.cost.total : null;
+    if (cost !== null) out.cost += cost;
     else out.usageWithoutCost++;
     if (compact) out.compactions++; else {
       out.assistantResponses++;
       out.toolCalls += (row.message.content ?? []).filter(part => part.type === 'toolCall').length;
     }
     const name = compact ? 'compaction/model-not-recorded' : `${row.message.provider ?? 'unknown'}/${row.message.model ?? 'unknown'}`;
-    const model = out.models[name] ??= { calls: 0, totalTokens: 0, cost: 0 };
-    model.calls++; model.totalTokens += usage.totalTokens ?? 0; model.cost += usage.cost?.total ?? 0;
+    const model = out.models[name] ??= { calls: 0, totalTokens: 0, cost: 0, pricedCalls: 0 };
+    model.calls++; model.totalTokens += usage.totalTokens ?? 0; model.cost += cost ?? 0;
+    if (cost !== null) model.pricedCalls++;
     out.first ??= row.timestamp;
     out.last = row.timestamp;
   }
@@ -78,21 +80,25 @@ function collect(entries, start, cutoff) {
 }
 function duration(ms) { const minutes = Math.round(ms / 60000); return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`; }
 function dollars(n) { return `$${n.toFixed(2)}`; }
+function priced(usage) { return usage && usage.assistantResponses + usage.compactions > usage.usageWithoutCost; }
 function safe(label) { return String(label).replaceAll('|', '\\|').replaceAll('\n', ' '); }
 
 function main() {
   const args = argsOf(process.argv.slice(2));
-  const parentFile = args.parent || process.env.PI_SESSION_FILE;
-  if (!parentFile || !args.out || !args.manifest || !args['parent-thread'] || args['expected-children'] === undefined) fail('Provide --parent, --parent-thread, --expected-children, --manifest and --out');
+  if (!args.out || !args.manifest || !args['parent-thread'] || args['expected-children'] === undefined) fail('Provide --parent-thread, --expected-children, --manifest and --out');
   const expected = Number(args['expected-children']);
   if (!Number.isSafeInteger(expected) || expected < 0) fail('Invalid --expected-children');
+  const manifest = JSON.parse(fs.readFileSync(args.manifest, 'utf8'));
+  if (!Array.isArray(manifest.children)) fail('Manifest requires {"children":[]}');
+  if (manifest.children.length !== expected) fail(`Expected ${expected} descendants, got ${manifest.children.length} entries`);
+  if (manifest.schemaVersion === 2) return require('./runtime-usage.cjs').run(args, manifest);
+  if (manifest.schemaVersion !== undefined && manifest.schemaVersion !== 1) fail('Unsupported manifest schemaVersion');
+  const parentFile = args.parent || process.env.PI_SESSION_FILE;
+  if (!parentFile) fail('Pi-only manifests require --parent or PI_SESSION_FILE');
   const parent = journal(parentFile);
   const start = parseDate(args.start ?? parent.session.timestamp, 'start');
   const cutoff = parseDate(args.cutoff ?? new Date().toISOString(), 'cutoff');
   if (start > cutoff) fail('Start is after cutoff');
-  const manifest = JSON.parse(fs.readFileSync(args.manifest, 'utf8'));
-  if (!Array.isArray(manifest.children)) fail('Manifest requires {"children":[]}');
-  if (manifest.children.length !== expected) fail(`Expected ${expected} descendants, got ${manifest.children.length} entries`);
   const ids = new Set([args['parent-thread']]);
   const byThread = new Map(manifest.children.map(child => [child.threadId, child]));
   const sessionIds = new Set([parent.session.id]);
@@ -132,7 +138,8 @@ function main() {
     item.sessionName = data.name;
     item.journalMatched = true;
     item.usage = collect(data.entries, start, cutoff);
-    if (item.usage.usageWithoutCost) warnings.push(`Unpriced usage calls: ${child.title}`);
+    if (!item.usage.first) warnings.push(`No in-window Pi usage: ${child.title}`);
+    if (item.usage.usageWithoutCost || item.usage.missingUsageRecords) warnings.push(`Missing usage or price: ${child.title}`);
     return item;
   });
   for (const child of children) {
@@ -145,22 +152,30 @@ function main() {
     }
   }
   const parentUsage = collect(parent.entries, start, cutoff);
-  if (parentUsage.usageWithoutCost) warnings.push('Unpriced parent usage calls.');
+  if (!parentUsage.first) warnings.push('No in-window parent Pi usage.');
+  if (parentUsage.usageWithoutCost || parentUsage.missingUsageRecords) warnings.push('Missing parent usage or price.');
   const totals = empty();
   sumInto(totals, parentUsage);
   for (const child of children) if (child.usage) sumInto(totals, child.usage);
   const matchedChildren = children.filter(child => child.journalMatched).length;
+  const childUsage = empty();
+  for (const child of children) if (child.usage) sumInto(childUsage, child.usage);
+  const shownCost = usage => priced(usage) ? dollars(usage.cost) : 'unknown';
   const complete = matchedChildren === expected && !warnings.some(message => /usage|partial journal|journal ends|outside task window|creation time differs/i.test(message));
   const report = { generatedAt: new Date().toISOString(), scope: { parentThreadId: args['parent-thread'], parentSessionId: parent.session.id,
       start: new Date(start).toISOString(), cutoff: new Date(cutoff).toISOString(), elapsedMs: cutoff - start,
       expectedChildren: expected, matchedChildren, completeRecordedUsage: complete },
-    parent: { sessionId: parent.session.id, usage: parentUsage }, children, totals, warnings };
+    parent: { sessionId: parent.session.id, usage: parentUsage.first ? parentUsage : null }, children, totals,
+    knownLoggedEstimateUsd: priced(totals) ? totals.cost : null, warnings };
   if (fs.existsSync(path.join(args.out, 'usage.json')) || fs.existsSync(path.join(args.out, 'usage.md'))) fail(`Refusing to overwrite an existing audit in ${args.out}`);
-  fs.mkdirSync(args.out, { recursive: true });
-  fs.writeFileSync(path.join(args.out, 'usage.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
-  const rows = children.map(child => `| ${safe(child.title)} | ${child.journalMatched ? dollars(child.usage.cost) : 'unknown'} | ${child.journalMatched ? child.usage.totalTokens.toLocaleString('en-US') : 'unknown'} | ${child.runCount ?? 'unknown'} | ${child.runCount === null ? 'unknown' : duration(child.runElapsedMs)} |`).join('\n');
-  const md = `# Logged usage\n\nTask window: ${report.scope.start} to ${report.scope.cutoff} (${duration(report.scope.elapsedMs)} calendar time).\n\n| Scope | Known estimate | Processed tokens |\n| --- | ---: | ---: |\n| Parent | ${dollars(parentUsage.cost)} | ${parentUsage.totalTokens.toLocaleString('en-US')} |\n| ${expected} owned child agents | ${dollars(totals.cost - parentUsage.cost)} | ${(totals.totalTokens - parentUsage.totalTokens).toLocaleString('en-US')} |\n| Known logged total | ${dollars(totals.cost)} | ${totals.totalTokens.toLocaleString('en-US')} |\n\n| Child agent | Estimate | Tokens | Runs | Run elapsed |\n| --- | ---: | ---: | ---: | ---: |\n${rows || '| None | - | - | - | - |'}\n\nMatched ${matchedChildren}/${expected} child journals. ${complete ? 'All specified Pi usage records have logged cost.' : 'Known logged total is partial; unknown usage may increase it.'} ${totals.compactions} compaction calls included. Input: ${totals.input.toLocaleString('en-US')} uncached, ${totals.cacheRead.toLocaleString('en-US')} cached; output: ${totals.output.toLocaleString('en-US')} (reasoning is included, not added twice). Reused cache tokens are counted on every call.\n\nRun elapsed includes waits and interruptions; agents can overlap. This is neither active compute time nor billed hours. Logged model costs are estimates, not a verified payment. Subscription fees, outside reviewers and infrastructure costs are unknown. The current debrief's model usage after the cutoff is excluded.\n\n${warnings.length ? `## Coverage warnings\n\n${warnings.map(w => `- ${safe(w)}`).join('\n')}\n` : ''}`;
-  fs.writeFileSync(path.join(args.out, 'usage.md'), md, { flag: 'wx' });
-  console.log(JSON.stringify({ directory: args.out, estimate: totals.cost, expectedChildren: expected, matchedChildren, complete, warnings }));
+  fs.mkdirSync(args.out, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(args.out, 'usage.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  const rows = children.map(child => `| ${safe(child.title)} | ${shownCost(child.usage)} | ${child.usage?.first ? child.usage.totalTokens.toLocaleString('en-US') : 'unknown'} | ${child.runCount ?? 'unknown'} | ${child.runCount === null ? 'unknown' : duration(child.runElapsedMs)} |`).join('\n');
+  const md = `# Logged usage\n\nTask window: ${report.scope.start} to ${report.scope.cutoff} (${duration(report.scope.elapsedMs)} calendar time).\n\n| Scope | Known estimate | Processed tokens |\n| --- | ---: | ---: |\n| Parent | ${shownCost(parentUsage)} | ${parentUsage.first ? parentUsage.totalTokens.toLocaleString('en-US') : 'unknown'} |\n| ${expected} owned child agents | ${shownCost(childUsage)} | ${children.some(child => child.usage?.first) ? childUsage.totalTokens.toLocaleString('en-US') : 'unknown'} |\n| Known logged total | ${shownCost(totals)} | ${parentUsage.first || children.some(child => child.usage?.first) ? totals.totalTokens.toLocaleString('en-US') : 'unknown'} |\n\n| Child agent | Estimate | Tokens | Runs | Run elapsed |\n| --- | ---: | ---: | ---: | ---: |\n${rows || '| None | - | - | - | - |'}\n\nMatched ${matchedChildren}/${expected} child journals. ${complete ? 'All specified Pi usage records have logged cost.' : 'Known logged total is partial; unknown usage may increase it.'} ${totals.compactions} compaction calls included. Input: ${totals.input.toLocaleString('en-US')} uncached, ${totals.cacheRead.toLocaleString('en-US')} cached; output: ${totals.output.toLocaleString('en-US')} (reasoning is included, not added twice). Reused cache tokens are counted on every call.\n\nRun elapsed includes waits and interruptions; agents can overlap. This is neither active compute time nor billed hours. Logged model costs are estimates, not a verified payment. Subscription fees, outside reviewers and infrastructure costs are unknown. The current debrief's model usage after the cutoff is excluded.\n\n${warnings.length ? `## Coverage warnings\n\n${warnings.map(w => `- ${safe(w)}`).join('\n')}\n` : ''}`;
+  fs.writeFileSync(path.join(args.out, 'usage.md'), md, { flag: 'wx', mode: 0o600 });
+  console.log(JSON.stringify({ directory: args.out, estimate: report.knownLoggedEstimateUsd, expectedChildren: expected, matchedChildren, complete, warnings }));
 }
-try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+module.exports = { journal, collect, parseDate, duration, dollars, safe };
+if (require.main === module) {
+  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+}

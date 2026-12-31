@@ -1,9 +1,9 @@
 ---
 name: task-debrief
-description: Use when the user invokes a task debrief to verify the agent's completed work and audit its child agents, time, logged model cost, and workflow lessons in a private report.
+description: Use when the user invokes a task debrief to verify completed work and audit owned runs, time, and model usage in a private report. Also use when the user separately approves specific follow-up fixes from a debrief.
 author: J StaR Films
 coauthored: J StaR Films / Takomi
-version: 1.2.0
+version: 1.3.0
 disable-model-invocation: true
 ---
 
@@ -13,8 +13,8 @@ Run this only when explicitly invoked by the user (`/skill:task-debrief`, `/task
 
 ## Rules
 
-- Read-only audit: write only inside `~/.agents/task-audits/`. Do not modify project files, skills, config, or external services.
-- Suggest improvements in the report; ask for separate approval before applying any of them.
+- Keep the audit read-only except for authorized private report files under `~/.agents/task-audits/`.
+- Report proposals at the end of the audit. Keep implementation in a separate thread or maintainer handoff after explicit approval.
 - Do not spawn agents to audit agents by default.
 - Never copy full transcripts, raw prompt dumps, personal records, or credential values into reports.
 - On re-runs, use a new dated report directory or get explicit consent before replacing an existing report.
@@ -37,16 +37,16 @@ Once the gate passes, set the audit window and report directory:
 ## 2. Establish child ownership
 
 - **In T3 Code / Takomi Code:** get the current thread ID via `t3_thread_list` and paginate `includeSubagents: true` across the project. Select only descendants with an unbroken `parentThreadId` chain to this thread (never match by similar title alone).
-- Call `t3_thread_read` (`view: "activity"`) for each owned child to record its runs, statuses, and timestamps.
+- Read the parent and owned children with `t3_thread_read` (`view: "activity"`). Use exact environment, thread and run IDs to include explicitly linked runs from persistent workers. See [T3 run accounting](references/runtime-usage.md) for run collection, caps, journal bindings and the mixed-provider manifest.
 - Match each child to a local Pi journal by unique session name, creation time, and worktree/session provenance. Inspect candidate session headers only, not unrelated chat bodies. Leave ambiguous matches unmatched and disclose the gap.
 - **Outside T3 Code / Takomi Code:** use explicit task/child IDs from local execution artifacts or user-supplied manifests, and report ownership as unverified. For Pi-only sessions with no thread metadata, ask for a child manifest or report only the verified parent rather than inventing an all-agent total.
-- Count other providers' agents without local Pi journals as missing-usage children, never as `$0`. Never infer child ownership from a project-wide file count.
+- Treat a missing journal as missing Pi evidence; a verified T3 run can still provide usage. When no source covers a run, report unknown, not zero.
 
 ## 3. Calculate usage
 
-Write a small private `manifest.json` inside the report directory containing the parent and each owned child's exact thread ID, parent ID, title, optional `sessionFile`, and returned run records.
+On T3 Code, use the [mixed-provider manifest and command](references/runtime-usage.md#manifest-and-command) to combine T3 run receipts with verified Pi coverage and read-only rate lookup. Save the private `manifest.json` inside the report directory. Collect metadata, not transcript bodies.
 
-Run the bundled Pi JSONL collector:
+For Pi-only usage, keep the original manifest shape with `children`, their exact thread and parent IDs, optional `sessionFile`, and available run records. Run the same collector with the original arguments:
 
 ```bash
 node <skill-directory>/scripts/collect.cjs \
@@ -60,9 +60,9 @@ node <skill-directory>/scripts/collect.cjs \
 ```
 
 - Pass `--expected-children 0` with an empty manifest only when zero children is verified.
-- Inspect the generated `usage.json` and `usage.md` to verify child count, matched journals, timestamp bounds, and warnings before quoting totals.
-- When any usage records or child journals are missing, report both the *known logged estimate* and the *unknown remainder*, never a complete cost.
-- On non-Pi runtimes, use that runtime's verified session and usage records instead of the Pi JSONL collector.
+- Inspect `usage.json` and `usage.md` for ownership, source selection, timestamp bounds, and coverage warnings before quoting totals.
+- Separate Pi logged estimates, provider-reported costs, rate estimates and the unknown remainder. Leave unpriced or ambiguous usage unknown.
+- On a runtime without either source, use verified session records if available and state which coverage is missing.
 
 ## 4. Read the task's evidence
 
@@ -81,10 +81,14 @@ Save `debrief.md` in the same report directory with:
 - Task scope, outcome, and any remaining work
 - Evidence-backed wins and friction (keep facts and opinion separate)
 - Prompting feedback
-- Harness or skill improvement candidates (with owner and expected benefit)
-- Prioritized next-time checklist
-- Link to `usage.md`, coverage summary, estimate-vs-invoice caveat, and unknowns
+- Link to `usage.md`, coverage by provider instance and model, quota failures, known retries, and any priced cache savings or unit costs with their denominators
+- Separate known cost sources, unknowns, and what the records cannot establish about subscription bills
+- End with prioritized [improvement proposals](references/improvements.md#end-the-audit-with-proposals). Name the owner, evidence, exact scope and expected benefit.
 
-In your chat reply, state where the report files live, the total *known logged* estimate, and any missing coverage. For an explicit interim audit, list unfinished or unverifiable items and state that the task is not verified complete.
+In your chat reply, state where the report files live, the known estimate and its sources, and any missing coverage. For an explicit interim audit, list unfinished or unverifiable items and state that the task is not verified complete.
 
-- **In T3 Code / Takomi Code:** when interactive inline rendering (`html_preview` + `html_render`) is available as a native MCP tool, also render a concise visual summary card (timing, child rounds, token/cost coverage, wins/friction, and next-time actions) inline in the UI alongside the saved markdown report. Do not embed raw prompt dumps or secrets.
+- **In T3 Code / Takomi Code:** when `html_preview` and `html_render` are available, render a concise inline summary with timing, owned runs, account/model coverage, the known and unknown cost split, and next steps. Include retries, cache savings and denominator labels when supported. Keep raw prompts and secrets out of the visual.
+
+## Follow up only after approval
+
+When the user separately approves fixes from a named debrief, open [post-debrief improvements](references/improvements.md). Recheck the approved targets and skip fixed parts. If verified work remains, launch a separate implementation thread in the owning workspace when authorized, not in the audit directory. Otherwise use an authorized maintainer handoff or return a draft. Link the result back to the audit without rewriting it.
