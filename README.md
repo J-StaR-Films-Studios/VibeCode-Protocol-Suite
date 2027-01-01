@@ -184,7 +184,7 @@ npx -y skills add https://github.com/JStaRFilms/VibeCode-Protocol-Suite
 <details>
 <summary><strong>📚 Full skill categories</strong></summary>
 
-**Frontend / UI** - `frontend-ui` (`creative-web-development` WebGL/Three.js/GLSL/GSAP, `prototyping-variants`, `frontend-design`, `ui-ux-pro-max`, `21st-dev-components`, `web-design-guidelines`, `building-native-ui`, `figma`, `stitch`, `component-analysis`, `webapp-testing`)
+**Frontend / UI** - `frontend-ui` (`creative-web-development` WebGL/Three.js/GLSL/GSAP, `prototyping-variants`, `brand-identity`, `frontend-design`, `ui-ux-pro-max`, `21st-dev-components`, `web-design-guidelines`, `building-native-ui`, `figma`, `stitch`, `component-analysis`, `webapp-testing`)
 
 **Agent Engineering & Prompting** - `agent-engineering` (`skill-curator`, `skill-creator`, `source-to-skill`, `expert-system-engineer` CommonKADS/MYCIN, `domain-modeling`, `conversation-to-spec`, `spawn-task`, `to-questionnaire`, `arena`, `automate-me`, `reflect`, `create-verification-skill`, `maintain-verification-skill`, `subagent-driven-development`, `prompt-engineering`, `optimize-agent-context`, `writing-for-agents`, `crafting-effective-readmes`)
 
