@@ -2,6 +2,8 @@
 
 This repository provides Takomi CLI, Pi harness extensions, and a curated skills ecosystem (`assets/.agent/skills/`). Follow these rules when developing, adding, or modifying skills and workflows.
 
+**Before adding, importing, renaming, or editing a skill**, read [`skill-curator`](assets/.agent/skills/agent-engineering/skill-curator/SKILL.md) and [`writing-for-agents`](assets/.agent/skills/agent-engineering/writing-for-agents/SKILL.md) with its [`SKILL-MECHANICS.md`](assets/.agent/skills/agent-engineering/writing-for-agents/SKILL-MECHANICS.md). Work through every curator step, then recheck each one against the final text before committing or releasing.
+
 ---
 
 ## 1. Skill Taxonomy & Architecture Rules

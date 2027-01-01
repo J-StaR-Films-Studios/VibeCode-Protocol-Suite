@@ -2,7 +2,7 @@
 name: marketing-growth
 displayName: Marketing & Growth Suite
 description: Use when planning product marketing, writing marketing copy, designing pricing tiers, building programmatic SEO pages, optimizing on-page SEO, managing social media accounts and publishing queues, planning social media calendars, running Twitter automation, conducting Google Trends research, brainstorming brand/domain names, or producing YouTube videos.
-version: 2.0.0
+version: 2.0.1
 author: J StaR Films
 tags: [marketing, copywriting, seo, pricing, social, naming, youtube]
 ---
@@ -42,3 +42,4 @@ This is the router for product marketing, conversion copywriting, SEO, naming, a
 |---|---|---|
 | Global Brand Namer | `global-brand-namer/SKILL.md` | Creative multilingual naming for products |
 | Domain Brainstormer | `domain-name-brainstormer/SKILL.md` | Generating domain ideas across multiple TLDs |
+| Brand Identity | `brand-identity` in the `frontend-ui` suite | Creating the visual identity, brand guidelines or asset library |

@@ -69,7 +69,7 @@ Custom opens a dedicated category browser with color-coded categories. Multi-ski
 1. **Core / Recommended** (`core`): The 6 core skills listed above.
 2. **Developer / Frameworks** (`dev-workflows`): `web-dev-standards` (atomic umbrella: Next.js, Expo, monorepos, Resend), `ai-sdk`, `git-github-tools` (atomic umbrella: GitHub ops, worktrees, PR fixes), `context7`, `jules`, `anti-gravity`.
 3. **Security & Web Audits** (`security`): `security-audit`, `audit-website`.
-4. **Frontend / UI** (`frontend`): `frontend-ui` (atomic umbrella: frontend design, guidelines, UI/UX Pro Max, Expo UI, 21st.dev, Figma, testing).
+4. **Frontend / UI** (`frontend`): `frontend-ui` (atomic umbrella: frontend design, brand identity, guidelines, UI/UX Pro Max, Expo UI, 21st.dev, Figma, testing).
 5. **Convex Suite** (`convex`): `convex` (atomic umbrella: 12 backend sub-skills).
 6. **Video / Motion / Art** (`video-motion`): `hyperframes` (atomic umbrella: 19 video sub-skills), `remotion` (atomic umbrella: 2 sub-skills), `zack-d-films-production-suite`, `algorithmic-art`.
 7. **AI Media / Content Creation** (`ai-media`): `ai-media` (atomic umbrella: Flow, avatars, marketing video, voice, podcast, photos).
